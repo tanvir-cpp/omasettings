@@ -1,0 +1,3 @@
+#!/bin/sh
+# The screensaver is on, so "screensaver-off" is not.
+exit 1

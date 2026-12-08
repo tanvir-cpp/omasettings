@@ -1,0 +1,12 @@
+#!/bin/sh
+# A stand-in for hyprctl: a laptop panel and one external display.
+[ -n "$OMASETTINGS_LOG" ] && echo "hyprctl $*" >>"$OMASETTINGS_LOG"
+case "$*" in
+"monitors all -j")
+  echo '[{"name": "eDP-1", "description": "Laptop Panel", "make": "Built-in", "model": "Display", "width": 2880, "height": 1800, "refreshRate": 120.0, "scale": 2.0, "transform": 0, "disabled": false,
+          "availableModes": ["2880x1800@120.00Hz", "2880x1800@60.00Hz", "1920x1200@60.00Hz"]},
+         {"name": "DP-1", "description": "Studio Monitor", "make": "Example", "model": "Studio 27", "width": 3840, "height": 2160, "refreshRate": 59.997, "scale": 1.5, "transform": 1, "disabled": false,
+          "availableModes": ["3840x2160@60.00Hz", "2560x1440@60.00Hz", "2560x1440@60.00Hz"]}]' ;;
+"getoption input:kb_layout -j") echo '{"option": "input:kb_layout", "str": "us,dk", "set": true }' ;;
+*) exit 64 ;;
+esac

@@ -1,0 +1,25 @@
+#!/bin/sh
+# A stand-in for pactl: two outputs and two inputs, one of each in use.
+[ -n "$OMASETTINGS_LOG" ] && echo "pactl $*" >>"$OMASETTINGS_LOG"
+state="${OMASETTINGS_STATE:-/nonexistent}"
+get() { if [ -r "$state/$1" ]; then cat "$state/$1"; else echo "$2"; fi; }
+case "$*" in
+"-f json list sinks")
+  echo "[{\"index\": 51, \"name\": \"speakers\", \"description\": \"Built-in Speakers\", \"mute\": $(get mute false), \"active_port\": \"spk\",
+          \"volume\": {\"front-left\": {\"value_percent\": \"$(get volume 45)%\"}, \"front-right\": {\"value_percent\": \"$(get volume 45)%\"}},
+          \"ports\": [{\"name\": \"spk\", \"description\": \"Speakers\"}], \"properties\": {}},
+         {\"index\": 64, \"name\": \"headphones\", \"description\": \"Studio Headphones\", \"mute\": false, \"active_port\": \"hp\",
+          \"volume\": {\"front-left\": {\"value_percent\": \"60%\"}}, \"ports\": [{\"name\": \"hp\", \"description\": \"Headphones\"}], \"properties\": {}}]" ;;
+"-f json list sources")
+  echo '[{"index": 52, "name": "speakers.monitor", "description": "Monitor of Built-in Speakers", "mute": false, "volume": {}, "ports": [], "properties": {"device.class": "monitor"}},
+         {"index": 53, "name": "mic", "description": "Built-in Microphone", "mute": false, "active_port": "int",
+          "volume": {"mono": {"value_percent": "80%"}}, "ports": [{"name": "int", "description": "Internal Microphone"}], "properties": {}},
+         {"index": 65, "name": "headset-mic", "description": "Studio Headphones", "mute": false, "active_port": "",
+          "volume": {"mono": {"value_percent": "100%"}}, "ports": [], "properties": {}}]' ;;
+"get-default-sink") echo speakers ;;
+"get-default-source") echo mic ;;
+"set-sink-volume speakers "*) value=${3%\%}; [ -d "$state" ] && echo "$value" >"$state/volume" ;;
+"set-sink-mute speakers "*) [ -d "$state" ] && { [ "$3" = 1 ] && echo true || echo false; } >"$state/mute" ;;
+set-*) ;;
+*) exit 64 ;;
+esac

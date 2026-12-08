@@ -1,0 +1,8 @@
+#!/bin/sh
+# A stand-in for timedatectl.
+[ -n "$OMASETTINGS_LOG" ] && echo "timedatectl $*" >>"$OMASETTINGS_LOG"
+case "$*" in
+"show -p Timezone --value") echo "Europe/Copenhagen" ;;
+"list-timezones") printf 'Africa/Cairo\nAmerica/Chicago\nAmerica/Los_Angeles\nAmerica/New_York\nAsia/Dhaka\nAsia/Kolkata\nAsia/Tokyo\nAustralia/Sydney\nEurope/Berlin\nEurope/Copenhagen\nEurope/London\nEurope/Paris\nUTC\n' ;;
+*) exit 64 ;;
+esac

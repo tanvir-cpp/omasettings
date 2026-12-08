@@ -1,0 +1,110 @@
+#!/bin/sh
+# A stand-in for the omarchy command with made-up answers, so tests and
+# screenshots never read or change the real system. Every call is logged to
+# $OMASETTINGS_LOG, and the few settings the tests change are kept as files in
+# $OMASETTINGS_STATE.
+[ -n "$OMASETTINGS_LOG" ] && echo "omarchy $*" >>"$OMASETTINGS_LOG"
+state="${OMASETTINGS_STATE:-/nonexistent}"
+get() { if [ -r "$state/$1" ]; then cat "$state/$1"; else echo "$2"; fi; }
+put() { [ -d "$state" ] && echo "$2" >"$state/$1"; return 0; }
+
+case "$*" in
+"network wifi status --json")
+  if [ "$(get wifi on)" = on ]; then
+    echo '{"radio": "on", "available": true, "connected": true, "state": "connected", "device": "wlan0", "ssid": "Workshop", "signal": 82, "band": "5", "bitrate": "866 MBit/s", "ip": "192.168.1.24", "gateway": "192.168.1.1"}'
+  else
+    echo '{"radio": "off", "available": true, "connected": false, "state": "unavailable", "device": "wlan0"}'
+  fi ;;
+"network wifi list --json")
+  echo '[{"ssid": "Workshop", "signal": 82, "security": "WPA2", "bands": ["5"], "connected": true, "known": true},
+         {"ssid": "Coffee Corner", "signal": 61, "security": "", "bands": ["2.4"], "connected": false, "known": false},
+         {"ssid": "Upstairs", "signal": 38, "security": "WPA2", "bands": ["2.4"], "connected": false, "known": true},
+         {"ssid": "Library", "signal": 20, "security": "WPA3", "bands": ["5"], "connected": false, "known": false}]' ;;
+"network wifi on") put wifi on ;;
+"network wifi off") put wifi off ;;
+"network wifi scan") ;;
+"network wifi connect --password-stdin -- Library")
+  read -r password
+  [ -n "$OMASETTINGS_LOG" ] && echo "password $password" >>"$OMASETTINGS_LOG"
+  if [ "$password" != "opensesame" ]; then echo "Wrong password for Library" >&2; exit 1; fi ;;
+"network wifi connect"*|"network wifi disconnect"|"network wifi forget"*) ;;
+"network ethernet status --json") echo '{"interfaces": [{"device": "enp3s0", "state": "connected", "carrier": true, "ip": "192.168.1.30", "speed": "1000 Mb/s"}]}' ;;
+"dns") echo DHCP ;;
+"bluetooth status --json") echo "{\"available\": true, \"powered\": $([ "$(get bluetooth on)" = on ] && echo true || echo false), \"controller\": {\"alias\": \"workshop\"}}" ;;
+"bluetooth list --all --json")
+  echo '[{"address": "AA:BB:CC:00:11:22", "name": "Studio Headphones", "label": "Studio Headphones", "paired": true, "connected": true, "battery": 80},
+         {"address": "AA:BB:CC:00:11:33", "name": "Travel Mouse", "label": "Travel Mouse", "paired": true, "connected": false, "battery": null},
+         {"address": "AA:BB:CC:00:11:44", "name": "Desk Speaker", "label": "Desk Speaker", "paired": false, "connected": false, "battery": null}]' ;;
+"bluetooth on") put bluetooth on ;;
+"bluetooth off") put bluetooth off ;;
+"bluetooth scan"*|"bluetooth connect "*|"bluetooth disconnect "*|"bluetooth pair "*|"bluetooth forget "*) ;;
+"brightness display") get brightness 70 ;;
+"brightness display --no-osd "*) value=${4%\%}; put brightness "$value" ;;
+"display text size") echo "text size: $(get textsize 12) px" ;;
+"display text size "*) put textsize "$4" ;;
+"toggle nightlight --status") echo "{\"enabled\":$(get nightlight false),\"temperature\":null}" ;;
+"toggle nightlight") [ "$(get nightlight false)" = true ] && put nightlight false || put nightlight true ;;
+"hyprland monitor "*) ;;
+"audio output set default "*|"audio input set default "*) ;;
+"theme current") get theme "Tokyo Night" ;;
+"theme list --folders") printf 'catppuccin-latte\ngruvbox\ntokyo-night\n' ;;
+"theme set "*) shift 2; put theme "$*" ;;
+"font current") get font "JetBrainsMono Nerd Font" ;;
+"font list") printf 'Adwaita Mono\nJetBrainsMono Nerd Font\nLiberation Mono\n' ;;
+"font set "*) shift 2; put font "$*" ;;
+"icons current") echo Original ;;
+"icons list") printf 'Arcade\nOriginal\nPapercraft\n' ;;
+"icons set "*) ;;
+"theme bg current") echo "Misty Mountains" ;;
+"theme bg next") ;;
+"hyprland corners") get corners theme ;;
+"hyprland corners "*) put corners "$3" ;;
+"hyprland window transparency") get transparency transparent ;;
+"hyprland window transparency "*) put transparency "$4" ;;
+"bar position") get barposition top ;;
+"bar position "*) put barposition "$3" ;;
+"bar background") get barbackground glassy ;;
+"bar background "*) put barbackground "$3" ;;
+"dock position") get dockposition bottom ;;
+"dock position "*) put dockposition "$3" ;;
+"dock visibility") get dockvisibility first-app ;;
+"dock visibility "*) put dockvisibility "$3" ;;
+"dock background") get dockbackground glassy ;;
+"dock background "*) put dockbackground "$3" ;;
+"hyprland workspace layout default") get layout dwindle ;;
+"hyprland workspace layout default "*) put layout "$5" ;;
+"powerprofiles list --active-state")
+  active=$(get profile balanced)
+  for profile in power-saver balanced performance; do
+    printf '%s\t%s\n' "$profile" "$([ "$profile" = "$active" ] && echo 1 || echo 0)"
+  done ;;
+"powerprofiles set autodetect "*) put profile "$4" ;;
+"battery present") ;;
+"battery status") echo "Battery 79%  ·  Holding at 80%  ·  19Wh" ;;
+"battery limit status") get chargelimit on ;;
+"battery limit on"|"battery limit off") put chargelimit "$3" ;;
+"toggle idle status") echo "{\"enabled\":$(get stayawake false)}" ;;
+"toggle idle stay-awake") put stayawake true ;;
+"toggle idle allow-idle") put stayawake false ;;
+"toggle screensaver") ;;
+"device touchpad on"|"device touchpad off") ;;
+"device keyboard toprow") echo mediakeys ;;
+"default browser") get browser chromium ;;
+"default browser "*) put browser "$3" ;;
+"default terminal") get terminal ghostty ;;
+"default terminal "*) put terminal "$3" ;;
+"default editor") get editor nvim ;;
+"default editor "*) put editor "$3" ;;
+"language") get language en ;;
+"language list") printf 'English\ten\tEnglish\nDansk\tda\tDanish\nDeutsch\tde\tGerman\nEspañol\tes\tSpanish\nFrançais\tfr\tFrench\n日本語\tja\tJapanese\n' ;;
+"language "*) put language "$2" ;;
+"region formats") get formats default ;;
+"region formats list") printf 'en-US\tEnglish (United States)\t11/18/2026 02:30 PM · 1,234.5\nen-GB\tEnglish (United Kingdom)\t18/11/26 14:30 · 1,234.5\nda\tDansk\t18.11.2026 14.30 · 1.234,5\n' ;;
+"region formats "*) put formats "$3" ;;
+"version") echo "4.6.0" ;;
+"channel current") echo stable ;;
+"version pkgs") echo "Monday 07 December 2026 at 09:15" ;;
+"update available") exit 1 ;;
+"launch floating terminal with presentation "*) ;;
+*) echo "omarchy stand-in: no answer for: $*" >&2; exit 64 ;;
+esac

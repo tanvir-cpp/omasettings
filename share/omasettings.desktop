@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Name[da]=Indstillinger
+Comment=Wi-Fi, Bluetooth, displays, sound, appearance and the rest of the desktop's settings in one window
+Comment[da]=Wi-Fi, Bluetooth, skærme, lyd, udseende og resten af skrivebordets indstillinger i ét vindue
+Exec=omasettings
+Icon=omasettings
+Terminal=false
+Categories=Settings;System;
+Keywords=settings;preferences;wifi;bluetooth;display;sound;theme;power;
+StartupWMClass=omasettings
