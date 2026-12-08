@@ -6,6 +6,46 @@ Every setting of an Omarchy desktop in one window: Wi-Fi, Bluetooth, displays, s
 
 It changes the real system, by running the same `omarchy` commands the Omarchy menu runs, and then reads the setting back, so the window shows what the system answered rather than what was asked for. It follows the Omarchy theme, language, and window rounding live.
 
+## Install
+
+Settings is for [Omarchy](https://omarchy.org) (Arch Linux with Hyprland). It drives the system through Omarchy's own `omarchy` commands, so it does not work on other desktops.
+
+One line builds it and installs it for your user, with no root needed:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tanvir-cpp/omasettings/main/install.sh | bash
+```
+
+Then open the app launcher (`Super + Space`) and type **Settings**.
+
+To update, run the same line again. To remove it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tanvir-cpp/omasettings/main/install.sh | bash -s -- --uninstall
+```
+
+Prefer not to pipe a script into a shell? Do what it does by hand:
+
+```sh
+git clone https://github.com/tanvir-cpp/omasettings.git
+cd omasettings
+bin/build
+cmake --install build --prefix ~/.local
+```
+
+Each [release](https://github.com/tanvir-cpp/omasettings/releases) also carries a prebuilt x86_64 binary. Unpack it over `~/.local`:
+
+```sh
+tar -xzf omasettings-v*-x86_64.tar.gz --strip-components=1 -C ~/.local
+```
+
+It is built against Arch's current Qt 6, so keep your system updated (`omarchy update`) or build from source instead.
+
+### What your machine needs
+
+- Omarchy 4 or newer. Older versions lack some of the commands the pages use; a page whose command is missing shows the setting as unavailable rather than failing.
+- Hardware decides what shows up: no battery hides the battery settings, no touchpad or Bluetooth adapter says so, and the brightness slider appears only where the display's brightness can be set.
+
 ## Pages
 
 | Page | What it changes |

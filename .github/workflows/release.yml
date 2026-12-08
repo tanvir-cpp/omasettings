@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and attach the binary
+    runs-on: ubuntu-latest
+    # Built against Arch's Qt, the one Omarchy machines run.
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install git for the checkout
+        run: pacman -Syu --noconfirm --needed git
+
+      - uses: actions/checkout@v4
+
+      - name: Install what the app builds with
+        run: pacman -S --noconfirm --needed base-devel cmake qt6-base qt6-declarative qt6-svg github-cli
+
+      - name: Build and pack
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target omasettings --parallel
+          cmake --install build --prefix "$PWD/pack/omasettings"
+          tar -C pack -czf "omasettings-${GITHUB_REF_NAME}-x86_64.tar.gz" omasettings
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Settings ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" "omasettings-${GITHUB_REF_NAME}-x86_64.tar.gz" --clobber
