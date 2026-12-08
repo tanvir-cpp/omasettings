@@ -1,0 +1,23 @@
+# Maintainer: tanvir-cpp <https://github.com/tanvir-cpp>
+
+pkgname=omasettings
+pkgver=0.1.1
+pkgrel=1
+pkgdesc="A settings app for the Omarchy desktop: Wi-Fi, Bluetooth, displays, sound, appearance, power and more in one window"
+arch=('x86_64' 'aarch64')
+url="https://github.com/tanvir-cpp/omasettings"
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg')
+makedepends=('cmake')
+optdepends=('omarchy: the commands every page reads and changes settings with')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('c4d6a9f5a79425279781da4ee079fedd5e983a6474df51ab1396b87fae733cf7')
+
+build() {
+  cmake -S "$pkgname-$pkgver" -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build --target omasettings
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

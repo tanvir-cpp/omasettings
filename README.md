@@ -33,6 +33,14 @@ bin/build
 cmake --install build --prefix ~/.local
 ```
 
+Or install it as a proper Arch package, which `pacman` then tracks and can remove:
+
+```sh
+git clone https://github.com/tanvir-cpp/omasettings.git
+cd omasettings/packaging
+makepkg -si
+```
+
 Each [release](https://github.com/tanvir-cpp/omasettings/releases) also carries a prebuilt x86_64 binary. Unpack it over `~/.local`:
 
 ```sh
