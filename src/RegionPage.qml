@@ -5,11 +5,10 @@ import QtQuick.Layouts
 SettingsPage {
     id: page
     title: qsTr("Language & Region")
+    section: "region"
 
     Group {
         SettingRow {
-            icon: "region"
-            tile: Ui.tint("green")
             title: qsTr("Language")
             subtitle: qsTr("Used by the desktop and the apps that follow it")
 
@@ -33,11 +32,28 @@ SettingsPage {
                 onPicked: value => backend.run("region.formats", [value])
             }
         }
+        SettingRow {
+            title: qsTr("Chinese, Japanese and Korean text")
+            subtitle: qsTr("Which region's letterforms to draw; changing it restarts the bar")
+
+            Choice {
+                objectName: "cjkChoice"
+                value: backend.region.cjk
+                options: [
+                    { value: "default", label: qsTr("Automatic") },
+                    { value: "jp", label: qsTr("Japanese") },
+                    { value: "kr", label: qsTr("Korean") },
+                    { value: "sc", label: qsTr("Simplified Chinese") },
+                    { value: "tc", label: qsTr("Traditional Chinese (Taiwan)") },
+                    { value: "hk", label: qsTr("Traditional Chinese (Hong Kong)") }
+                ]
+                onPicked: value => backend.run("region.cjk", [value])
+            }
+        }
     }
 
     Group {
         title: qsTr("Time")
-        note: qsTr("Changing the time zone opens a terminal that asks for your password.")
 
         SettingRow {
             title: qsTr("Time zone")

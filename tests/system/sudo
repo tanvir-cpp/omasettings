@@ -1,0 +1,7 @@
+#!/bin/sh
+# A stand-in for sudo -n: runs its stand-in, or refuses when a test says so.
+[ -n "$OMASETTINGS_LOG" ] && echo "sudo $*" >>"$OMASETTINGS_LOG"
+[ -e "${OMASETTINGS_STATE:-/nonexistent}/sudo-refuses" ] && { echo "sudo: a password is required" >&2; exit 1; }
+[ "$1" = -n ] && shift
+program=$1; shift
+exec "$(dirname "$0")/$program" "$@"

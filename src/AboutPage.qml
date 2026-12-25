@@ -5,8 +5,11 @@ import QtQuick.Layouts
 SettingsPage {
     id: page
     title: qsTr("About")
+    section: "about"
 
     readonly property var machine: backend.about.machine
+    readonly property var update: backend.updates.update
+    readonly property bool checking: backend.updates.reading || !backend.updates.loaded
     function size(bytes, unit) {
         // Memory is counted in powers of 1024, disks in powers of 1000, as on the box.
         const value = bytes / Math.pow(unit, 3)
@@ -15,22 +18,22 @@ SettingsPage {
 
     Rectangle {
         Layout.fillWidth: true
-        implicitHeight: 132
+        implicitHeight: Ui.px(116)
         radius: Ui.radius
         color: Ui.panel
         border.color: Ui.line
 
         RowLayout {
             anchors.fill: parent
-            anchors.margins: 24
-            spacing: 20
+            anchors.margins: Ui.px(22)
+            spacing: Ui.px(18)
 
             Rectangle {
-                Layout.preferredWidth: 76
-                Layout.preferredHeight: 76
-                radius: Ui.round(18)
-                color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
-                Icon { anchors.centerIn: parent; name: "display"; size: 38; weight: 1.5; color: theme.accent }
+                Layout.preferredWidth: Ui.px(68)
+                Layout.preferredHeight: Ui.px(68)
+                radius: Ui.round(Ui.px(16))
+                color: Ui.tinted
+                Icon { anchors.centerIn: parent; name: "display"; size: Ui.px(34); weight: 1.5; color: theme.accent }
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -41,7 +44,7 @@ SettingsPage {
                     Layout.fillWidth: true
                     text: page.machine.hostname || ""
                     color: Ui.strong
-                    font.pixelSize: 24
+                    font.pixelSize: Ui.px(22)
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
@@ -50,6 +53,7 @@ SettingsPage {
                     text: backend.about.version !== "" ? qsTr("Omarchy %1").arg(backend.about.version)
                                                        : (page.machine.system || "")
                     color: Ui.muted
+                    font.pixelSize: Ui.px(13)
                     elide: Text.ElideRight
                 }
             }
@@ -66,28 +70,58 @@ SettingsPage {
 
         SettingRow {
             title: qsTr("Updates")
-            subtitle: !backend.about.updateChecked ? qsTr("Checking for updates…")
-                      : backend.about.updateAvailable ? qsTr("An update is ready to install")
-                      : qsTr("Everything is up to date")
+            subtitle: page.checking ? qsTr("Checking for updates…")
+                      : page.update.state === "available"
+                        ? (page.update.detail ? qsTr("Ready to install: %1").arg(page.update.detail)
+                                              : qsTr("An update is ready to install"))
+                      : page.update.state === "current" ? qsTr("Omarchy is up to date")
+                      : qsTr("Couldn't check for updates. Are you online?")
 
+            PillButton {
+                objectName: "checkUpdates"
+                visible: page.checking || page.update.state !== "available"
+                text: page.update.state === "unknown" && !page.checking ? qsTr("Try again") : qsTr("Check")
+                busy: page.checking
+                onClicked: backend.refresh("updates")
+            }
             PillButton {
                 objectName: "update"
                 text: qsTr("Update…")
-                primary: backend.about.updateAvailable
+                primary: !page.checking && page.update.state === "available"
                 onClicked: backend.run("about.update")
             }
         }
         SettingRow {
             title: qsTr("Release channel")
-            Label { text: backend.about.channel || "—"; color: Ui.muted }
+            subtitle: qsTr("Stable suits most people; the others get changes sooner, and break more")
+
+            Choice {
+                objectName: "channelChoice"
+                value: backend.about.channel
+                options: [
+                    { value: "stable", label: qsTr("Stable") },
+                    { value: "rc", label: qsTr("Release candidate") },
+                    { value: "edge", label: qsTr("Edge") }
+                ]
+                onPicked: value => {
+                    asked = undefined
+                    channel.heading = qsTr("Switch to %1?").arg(labelFor(value))
+                    channel.ask("about.channel", [value])
+                }
+            }
+        }
+        SettingRow {
+            title: qsTr("Firmware")
+            subtitle: qsTr("Updates from the makers of this computer's parts")
+            PillButton { objectName: "firmware"; text: qsTr("Update…"); onClicked: backend.run("about.firmware") }
         }
         SettingRow {
             title: qsTr("Last updated")
-            Label { text: backend.about.updated || "—"; color: Ui.muted }
+            Value { text: backend.about.updated || "—" }
         }
         SettingRow {
             title: qsTr("Kernel")
-            Label { text: page.machine.kernel || "—"; color: Ui.muted }
+            Value { text: page.machine.kernel || "—" }
         }
     }
 
@@ -96,16 +130,14 @@ SettingsPage {
 
         SettingRow {
             title: qsTr("Processor")
-            Label {
+            Value {
                 text: page.machine.processor || "—"
-                color: Ui.muted
-                elide: Text.ElideRight
-                Layout.maximumWidth: 380
+                Layout.maximumWidth: Ui.px(380)
             }
         }
         SettingRow {
             title: qsTr("Memory")
-            Label { text: page.machine.memory ? page.size(page.machine.memory, 1024) : "—"; color: Ui.muted }
+            Value { text: page.machine.memory ? page.size(page.machine.memory, 1024) : "—" }
         }
         SettingRow {
             title: qsTr("Storage")
@@ -114,8 +146,8 @@ SettingsPage {
                       : ""
 
             Rectangle {
-                Layout.preferredWidth: 180
-                Layout.preferredHeight: 6
+                Layout.preferredWidth: Ui.px(180)
+                Layout.preferredHeight: Ui.px(6)
                 radius: Ui.round(3)
                 color: Ui.track
                 Rectangle {
@@ -126,5 +158,11 @@ SettingsPage {
                 }
             }
         }
+    }
+
+    Confirm {
+        id: channel
+        text: qsTr("This opens a terminal and updates the whole system from that channel.")
+        acceptText: qsTr("Switch…")
     }
 }

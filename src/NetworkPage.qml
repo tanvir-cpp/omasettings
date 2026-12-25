@@ -1,15 +1,20 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 SettingsPage {
     id: page
     title: qsTr("Wi-Fi & Network")
+    section: "network"
 
     readonly property var wifi: backend.network.wifi
     readonly property bool available: wifi.available === true
     readonly property bool on: wifi.radio === "on"
+    readonly property var band: backend.network.band
+    // A street's worth of networks would push everything else off the page.
+    property bool all: false
+    readonly property int few: 6
+    readonly property var networks: all ? backend.network.networks : backend.network.networks.slice(0, few)
 
     function busy(key) { return backend.busy.indexOf(key) >= 0 }
     function join(ssid, known, security) {
@@ -21,8 +26,6 @@ SettingsPage {
 
     Group {
         SettingRow {
-            icon: "wifi"
-            tile: Ui.tint("blue")
             title: qsTr("Wi-Fi")
             subtitle: !backend.network.loaded ? ""
                       : !page.available ? qsTr("This computer has no Wi-Fi adapter")
@@ -46,19 +49,39 @@ SettingsPage {
         SettingRow {
             title: qsTr("Signal")
             subtitle: page.wifi.band ? qsTr("%1 GHz band").arg(page.wifi.band) : ""
-            Label { text: qsTr("%1%").arg(page.wifi.signal || 0); color: Ui.muted }
+            Value { text: qsTr("%1%").arg(page.wifi.signal || 0) }
+        }
+        SettingRow {
+            // Only worth showing where there is a band to choose, or one to let go of.
+            visible: (page.band.available || []).length > 1 || (page.band.selected || "auto") !== "auto"
+            title: qsTr("Wi-Fi band")
+            subtitle: qsTr("Hold this network to one band, or let it choose")
+
+            Segments {
+                objectName: "band"
+                enabled: !page.busy("network.band")
+                value: page.band.selected || "auto"
+                options: [{ value: "auto", label: qsTr("Automatic") }].concat(
+                    (page.band.available || []).map(band => ({ value: String(band), label: qsTr("%1 GHz").arg(band) })))
+                onPicked: value => backend.run("network.band", [value])
+            }
         }
         SettingRow {
             title: qsTr("IP address")
-            Label { text: page.wifi.ip || "—"; color: Ui.muted }
+            Value { text: page.wifi.ip || "—" }
         }
         SettingRow {
             title: qsTr("Router")
-            Label { text: page.wifi.gateway || "—"; color: Ui.muted }
+            Value { text: page.wifi.gateway || "—" }
         }
         SettingRow {
             title: qsTr("Speed")
-            Label { text: page.wifi.bitrate || "—"; color: Ui.muted }
+            Value { text: page.wifi.bitrate || "—" }
+        }
+        SettingRow {
+            title: qsTr("Share this network")
+            subtitle: qsTr("A code another device can scan to join")
+            PillButton { objectName: "qr"; text: qsTr("Show code"); onClicked: backend.run("network.qr") }
         }
     }
 
@@ -73,7 +96,7 @@ SettingsPage {
         }
 
         Repeater {
-            model: backend.network.networks
+            model: page.networks
             delegate: SettingRow {
                 id: network
                 required property var modelData
@@ -85,7 +108,7 @@ SettingsPage {
 
                 Icon {
                     name: "lock"
-                    size: 15
+                    size: Ui.px(15)
                     color: Ui.faint
                     visible: !!network.modelData.security
                 }
@@ -96,31 +119,40 @@ SettingsPage {
                         model: 4
                         Rectangle {
                             required property int index
-                            width: 3
-                            height: 5 + index * 3
-                            y: 14 - height
+                            width: Ui.px(3)
+                            height: Ui.px(5 + index * 3)
+                            y: Ui.px(14) - height
                             radius: Ui.round(1)
                             color: network.modelData.signal > index * 25 ? Ui.strong : Ui.track
                         }
                     }
                 }
                 PillButton {
-                    visible: network.modelData.known && !network.modelData.connected
-                    text: qsTr("Forget")
+                    visible: network.modelData.known === true
+                    text: qsTr("Forget…")
                     danger: true
                     busy: page.busy("network.forget:" + network.modelData.ssid)
-                    onClicked: backend.run("network.forget", [network.modelData.ssid])
+                    onClicked: {
+                        forget.heading = qsTr("Forget %1?").arg(network.modelData.ssid)
+                        forget.ask("network.forget", [network.modelData.ssid])
+                    }
                 }
                 PillButton {
                     text: network.modelData.connected ? qsTr("Disconnect")
                           : network.joining ? qsTr("Joining…") : qsTr("Join")
-                    primary: !network.modelData.connected
                     busy: network.joining || page.busy("network.disconnect")
                     onClicked: network.modelData.connected
                                ? backend.run("network.disconnect")
                                : page.join(network.modelData.ssid, network.modelData.known, network.modelData.security)
                 }
             }
+        }
+        SettingRow {
+            objectName: "allNetworks"
+            visible: backend.network.networks.length > page.few
+            clickable: true
+            title: page.all ? qsTr("Show fewer") : qsTr("Show all %1").arg(backend.network.networks.length)
+            onClicked: page.all = !page.all
         }
         SettingRow {
             visible: backend.network.networks.length === 0
@@ -138,17 +170,16 @@ SettingsPage {
             delegate: SettingRow {
                 required property var modelData
                 icon: "ethernet"
-                tile: Ui.tint("green")
                 title: modelData.device || qsTr("Ethernet")
                 subtitle: modelData.carrier ? (modelData.ip || qsTr("Connected")) : qsTr("Cable unplugged")
-                Label { text: modelData.speed ? String(modelData.speed) : ""; color: Ui.muted }
+                Value { text: modelData.speed ? String(modelData.speed) : "" }
             }
         }
     }
 
     Group {
         title: qsTr("DNS")
-        note: qsTr("Changing the DNS provider opens a terminal that asks for your password.")
+        note: qsTr("Using your own servers opens a terminal to type them in.")
 
         SettingRow {
             title: qsTr("DNS provider")
@@ -156,72 +187,60 @@ SettingsPage {
 
             Choice {
                 objectName: "dnsChoice"
+                enabled: !page.busy("network.dns")
                 value: backend.network.dns
-                options: [
-                    { value: "DHCP", label: qsTr("Automatic") },
-                    { value: "Cloudflare", label: "Cloudflare" },
-                    { value: "Google", label: "Google" },
-                    { value: "AliDNS", label: "AliDNS" }
-                ]
+                // The ones Omarchy offers where this machine was set up.
+                options: [{ value: "DHCP", label: qsTr("Automatic") }].concat(
+                    backend.network.region === "cn"
+                        ? [{ value: "AliDNS", label: "AliDNS" }]
+                        : [{ value: "Cloudflare", label: "Cloudflare" }, { value: "Google", label: "Google" }],
+                    [{ value: "Custom", label: qsTr("Your own…"), again: true }])
                 onPicked: value => backend.run("network.dns", [value])
             }
         }
     }
 
-    Dialog {
+    Confirm {
+        id: forget
+        text: qsTr("Joining it again will need its password.")
+        acceptText: qsTr("Forget")
+        danger: true
+    }
+
+    Sheet {
         id: passwordDialog
         objectName: "passwordDialog"
         property string ssid
-        function ask(name) { ssid = name; open() }
-
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        padding: 24
-        Material.roundedScale: theme.radius
-        background: Rectangle {
-            color: Ui.panel
-            border.color: Ui.line
-            radius: theme.radius
+        function ask(name) {
+            ssid = name
+            passwordField.text = ""
+            passwordField.seen = false
+            open()
         }
-        onOpened: { passwordField.text = ""; passwordField.forceActiveFocus() }
-        onAccepted: if (passwordField.text !== "")
-            backend.run("network.connect", [ssid, passwordField.text])
+        heading: qsTr("Join %1").arg(ssid)
+        acceptText: qsTr("Join")
+        acceptable: passwordField.text !== ""
+        field: passwordField
+        onAccepted: backend.run("network.connect", [ssid, passwordField.text])
 
-        contentItem: ColumnLayout {
-            spacing: 18
-            LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
-            LayoutMirroring.childrenInherit: true
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Ui.px(8)
 
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("Join %1").arg(passwordDialog.ssid)
-                color: Ui.strong
-                font.pixelSize: 18
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-            }
-            TextField {
+            Field {
                 id: passwordField
                 objectName: "passwordField"
-                implicitWidth: 340
+                property bool seen: false
                 Layout.fillWidth: true
-                placeholderText: qsTr("Password")
-                echoMode: TextInput.Password
-                Material.roundedScale: theme.radius
-                onAccepted: passwordDialog.accept()
+                placeholder: qsTr("Password")
+                echoMode: seen ? TextInput.Normal : TextInput.Password
+                onAccepted: if (text !== "") passwordDialog.accept()
             }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Item { Layout.fillWidth: true }
-                PillButton { text: qsTr("Cancel"); onClicked: passwordDialog.reject() }
-                PillButton {
-                    text: qsTr("Join")
-                    primary: true
-                    enabled: passwordField.text !== ""
-                    onClicked: passwordDialog.accept()
-                }
+            PillButton {
+                objectName: "showPassword"
+                icon: "eye"
+                text: passwordField.seen ? qsTr("Hide the password") : qsTr("Show the password")
+                onClicked: passwordField.seen = !passwordField.seen
             }
         }
     }

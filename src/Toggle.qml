@@ -12,9 +12,22 @@ Item {
     // On is toward the end of the line, which is the left in a right-to-left language.
     readonly property bool flipped: Qt.application.layoutDirection === Qt.RightToLeft
 
-    implicitWidth: 46
-    implicitHeight: 26
+    function flip() {
+        asked = !shown
+        toggled(asked)
+    }
+
+    implicitWidth: Ui.px(44)
+    implicitHeight: Ui.px(24)
     opacity: enabled ? 1 : 0.4
+
+    activeFocusOnTab: true
+    Keys.onSpacePressed: flip()
+    Keys.onReturnPressed: flip()
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: Ui.titleOf(toggle)
+    Accessible.checked: shown
+    Accessible.onPressAction: flip()
 
     onCheckedChanged: asked = undefined
     Connections {
@@ -29,22 +42,21 @@ Item {
         Behavior on color { ColorAnimation { duration: 140 } }
 
         Rectangle {
-            width: 20
-            height: 20
+            width: height
+            height: parent.height - 6
             y: 3
             x: toggle.shown !== toggle.flipped ? parent.width - width - 3 : 3
-            radius: Ui.round(10)
-            color: toggle.shown ? theme.background : Ui.strong
+            radius: Ui.round(height / 2)
+            color: toggle.shown ? theme.accentForeground : Ui.strong
             Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
         }
+        FocusRing { shown: toggle.activeFocus }
     }
 
     MouseArea {
         anchors.fill: parent
         anchors.margins: -6
-        onClicked: {
-            toggle.asked = !toggle.shown
-            toggle.toggled(toggle.asked)
-        }
+        cursorShape: Qt.PointingHandCursor
+        onClicked: toggle.flip()
     }
 }

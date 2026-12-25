@@ -5,6 +5,7 @@ import QtQuick.Layouts
 SettingsPage {
     id: page
     title: qsTr("Bluetooth")
+    section: "bluetooth"
 
     readonly property var status: backend.bluetooth.status
     readonly property bool available: status.available === true
@@ -16,8 +17,6 @@ SettingsPage {
 
     Group {
         SettingRow {
-            icon: "bluetooth"
-            tile: Ui.tint("blue")
             title: qsTr("Bluetooth")
             subtitle: !backend.bluetooth.loaded ? ""
                       : !page.available ? qsTr("This computer has no Bluetooth adapter")
@@ -42,24 +41,28 @@ SettingsPage {
             delegate: SettingRow {
                 id: device
                 required property var modelData
+                readonly property string name: modelData.label || modelData.name || modelData.address
                 readonly property bool working: page.busy("bluetooth.connect:" + modelData.address)
                                                 || page.busy("bluetooth.disconnect:" + modelData.address)
-                title: modelData.label || modelData.name || modelData.address
+                title: name
                 subtitle: !modelData.connected ? qsTr("Not connected")
                           : modelData.battery !== null && modelData.battery !== undefined
                             ? qsTr("Connected · %1% battery").arg(modelData.battery)
                             : qsTr("Connected")
 
                 PillButton {
-                    text: qsTr("Forget")
+                    objectName: "forgetDevice"
+                    text: qsTr("Forget…")
                     danger: true
                     busy: page.busy("bluetooth.forget:" + device.modelData.address)
-                    onClicked: backend.run("bluetooth.forget", [device.modelData.address])
+                    onClicked: {
+                        forget.heading = qsTr("Forget %1?").arg(device.name)
+                        forget.ask("bluetooth.forget", [device.modelData.address])
+                    }
                 }
                 PillButton {
                     text: device.working ? qsTr("Working…")
                           : device.modelData.connected ? qsTr("Disconnect") : qsTr("Connect")
-                    primary: !device.modelData.connected
                     busy: device.working
                     onClicked: backend.run(device.modelData.connected ? "bluetooth.disconnect" : "bluetooth.connect",
                                            [device.modelData.address])
@@ -94,7 +97,6 @@ SettingsPage {
 
                 PillButton {
                     text: found.pairing ? qsTr("Pairing…") : qsTr("Pair")
-                    primary: true
                     busy: found.pairing
                     onClicked: backend.run("bluetooth.pair", [found.modelData.address])
                 }
@@ -105,5 +107,12 @@ SettingsPage {
             dimmed: true
             title: qsTr("Put a device in pairing mode, then scan")
         }
+    }
+
+    Confirm {
+        id: forget
+        text: qsTr("Using it again will need it paired again.")
+        acceptText: qsTr("Forget")
+        danger: true
     }
 }

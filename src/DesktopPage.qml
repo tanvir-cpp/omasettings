@@ -5,6 +5,7 @@ import QtQuick.Layouts
 SettingsPage {
     id: page
     title: qsTr("Desktop & Dock")
+    section: "desktop"
 
     readonly property var positions: [
         { value: "top", label: qsTr("Top") },
@@ -92,6 +93,31 @@ SettingsPage {
                     { value: "scrolling", label: qsTr("Scrolling") }
                 ]
                 onPicked: value => backend.run("desktop.layout", [value])
+            }
+        }
+        SettingRow {
+            title: qsTr("Square lone windows")
+            subtitle: qsTr("Center a window that has a workspace to itself, instead of filling a wide screen")
+
+            Toggle {
+                objectName: "square"
+                checked: backend.desktop.square
+                onToggled: value => backend.run("desktop.square", [value])
+            }
+        }
+    }
+
+    Group {
+        title: qsTr("Notifications")
+
+        SettingRow {
+            title: qsTr("Do not disturb")
+            subtitle: qsTr("Notifications wait quietly instead of popping up")
+
+            Toggle {
+                objectName: "silenced"
+                checked: backend.desktop.silenced
+                onToggled: value => backend.run("desktop.silenced", [value])
             }
         }
     }

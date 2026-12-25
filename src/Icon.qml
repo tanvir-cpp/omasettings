@@ -6,7 +6,7 @@ Item {
     id: icon
     property string name
     property color color: Ui.fg
-    property int size: 18
+    property int size: Ui.px(18)
     property real weight: 1.8
 
     readonly property var paths: ({
@@ -28,10 +28,10 @@ Item {
         "down": "M6.5 9.5l5.5 5.5 5.5-5.5",
         "lock": "M6.5 11h11v8.5h-11zM8.8 11V7.7a3.2 3.2 0 0 1 6.4 0V11",
         "ethernet": "M5 4h14v9H5zM9 13v4h6v-4M12 17v3.5",
-        "sun": "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4",
-        "moon": "M20 14.2A8.2 8.2 0 1 1 9.8 4a6.6 6.6 0 0 0 10.2 10.2z",
-        "minus": "M6 12h12",
-        "plus": "M12 6v12M6 12h12"
+        "refresh": "M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4.5V9H15",
+        "security": "M12 3l7.5 2.8v5.4c0 4.6-3.1 8-7.5 9.8-4.4-1.8-7.5-5.2-7.5-9.8V5.8zM9 12l2.2 2.2L15.2 10",
+        "eye": "M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12zM12 9.4a2.6 2.6 0 1 0 0 5.2a2.6 2.6 0 1 0 0-5.2",
+        "video": "M9 6.5v11l9-5.5z"
     })
 
     implicitWidth: size
@@ -45,7 +45,7 @@ Item {
         opacity: icon.color.a
         sourceSize.width: icon.size * Screen.devicePixelRatio
         sourceSize.height: icon.size * Screen.devicePixelRatio
-        source: icon.paths[icon.name] ? "data:image/svg+xml;base64," + Qt.btoa(
+        source: icon.paths[icon.name] ? "data:image/svg+xml," + encodeURIComponent(
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="' + icon.stroke
             + '" stroke-width="' + icon.weight + '" stroke-linecap="round" stroke-linejoin="round"><path d="'
             + icon.paths[icon.name] + '"/></svg>') : ""

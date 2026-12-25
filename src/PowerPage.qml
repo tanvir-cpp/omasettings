@@ -5,21 +5,21 @@ import QtQuick.Layouts
 SettingsPage {
     id: page
     title: qsTr("Power & Battery")
+    section: "power"
 
     readonly property var names: ({
         "power-saver": qsTr("Power saver"),
         "balanced": qsTr("Balanced"),
         "performance": qsTr("Performance")
     })
-    readonly property bool limitable: backend.power.chargeLimit === "on" || backend.power.chargeLimit === "off"
+    // "once" and "mixed" (two batteries that differ) are still a limit that can be set.
+    readonly property bool limitable: ["on", "off", "once", "mixed"].indexOf(backend.power.chargeLimit) >= 0
 
     Group {
         title: qsTr("Power mode")
         visible: backend.power.profiles.available.length > 0
 
         SettingRow {
-            icon: "power"
-            tile: Ui.tint("green")
             title: qsTr("Mode")
             subtitle: qsTr("Remembered separately for battery and for mains power")
 
@@ -42,13 +42,18 @@ SettingsPage {
         }
         SettingRow {
             visible: page.limitable
-            title: qsTr("Limit charging")
-            subtitle: qsTr("Stops short of full to keep the battery healthy for longer")
+            title: qsTr("Charging")
+            subtitle: qsTr("Stopping short of full keeps the battery healthy for longer")
 
-            Toggle {
+            Segments {
                 objectName: "chargeLimit"
-                checked: backend.power.chargeLimit === "on"
-                onToggled: value => backend.run("power.chargeLimit", [value])
+                value: backend.power.chargeLimit
+                options: [
+                    { value: "on", label: qsTr("Limited") },
+                    { value: "once", label: qsTr("Full once") },
+                    { value: "off", label: qsTr("Full") }
+                ]
+                onPicked: value => backend.run("power.chargeLimit", [value])
             }
         }
     }
@@ -71,6 +76,7 @@ SettingsPage {
             subtitle: qsTr("Shown before the screen turns off")
 
             Toggle {
+                objectName: "screensaver"
                 checked: backend.power.screensaver
                 onToggled: value => backend.run("power.screensaver", [value])
             }

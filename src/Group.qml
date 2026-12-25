@@ -12,27 +12,17 @@ ColumnLayout {
     property alias action: actionSlot.data
 
     Layout.fillWidth: true
-    spacing: 8
+    spacing: Ui.px(8)
 
     RowLayout {
         Layout.fillWidth: true
-        Layout.leftMargin: 4
-        Layout.rightMargin: 4
+        Layout.leftMargin: Ui.px(4)
+        Layout.rightMargin: Ui.px(4)
         visible: group.title !== "" || actionSlot.children.length > 0
-        spacing: 12
+        spacing: Ui.px(12)
 
-        Label {
-            Layout.fillWidth: true
-            text: group.title
-            horizontalAlignment: Text.AlignLeft
-            color: Ui.muted
-            font.pixelSize: 12
-            font.weight: Font.DemiBold
-            font.capitalization: Font.AllUppercase
-            font.letterSpacing: 0.6
-            elide: Text.ElideRight
-        }
-        RowLayout { id: actionSlot; spacing: 8 }
+        Heading { Layout.fillWidth: true; text: group.title }
+        RowLayout { id: actionSlot; spacing: Ui.px(8) }
     }
 
     Rectangle {
@@ -53,13 +43,13 @@ ColumnLayout {
 
     Label {
         Layout.fillWidth: true
-        Layout.leftMargin: 4
-        Layout.rightMargin: 4
+        Layout.leftMargin: Ui.px(4)
+        Layout.rightMargin: Ui.px(4)
         visible: text !== ""
         text: group.note
         horizontalAlignment: Text.AlignLeft
-        color: Ui.faint
-        font.pixelSize: 12
+        color: Ui.muted
+        font.pixelSize: Ui.px(12)
         wrapMode: Text.Wrap
     }
 }

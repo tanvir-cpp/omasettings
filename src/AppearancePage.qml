@@ -5,30 +5,64 @@ import QtQuick.Layouts
 SettingsPage {
     id: page
     title: qsTr("Appearance")
+    section: "appearance"
 
     readonly property bool changing: backend.busy.indexOf("appearance.theme") >= 0
+
+    CardGrid {
+        title: qsTr("Theme")
+        model: backend.appearance.themes
+        empty: backend.appearance.loaded ? qsTr("No themes found") : qsTr("Loading themes…")
+        isCurrent: one => one.name === backend.appearance.theme
+        delegate: Card {
+            id: look
+            required property var modelData
+            objectName: "theme-" + modelData.folder
+            title: modelData.name
+            current: modelData.name === backend.appearance.theme
+            locked: page.changing
+            backdrop: modelData.background || Ui.track
+            picture: modelData.preview || ""
+            onClicked: backend.run("appearance.theme", [modelData.name])
+
+            // Its colors, for a theme that ships no preview.
+            Row {
+                anchors.centerIn: parent
+                spacing: Ui.px(6)
+                Repeater {
+                    model: ["accent", "red", "yellow", "green", "blue", "magenta"]
+                    Rectangle {
+                        required property string modelData
+                        width: Ui.px(14)
+                        height: width
+                        radius: Ui.round(width / 2)
+                        color: look.modelData[modelData] || "transparent"
+                    }
+                }
+            }
+        }
+    }
+
+    CardGrid {
+        title: qsTr("Background")
+        model: backend.appearance.backgrounds
+        empty: backend.appearance.loaded ? qsTr("This theme has no backgrounds") : ""
+        isCurrent: one => one.path === backend.appearance.backgroundPath
+        delegate: Card {
+            required property var modelData
+            required property int index
+            objectName: "background-" + index
+            title: modelData.name
+            current: modelData.path === backend.appearance.backgroundPath
+            picture: modelData.picture
+            onClicked: backend.run("appearance.background", [modelData.path])
+            Icon { anchors.centerIn: parent; visible: modelData.video; name: "video"; size: Ui.px(34) }
+        }
+    }
 
     Group {
         title: qsTr("Style")
 
-        SettingRow {
-            icon: "appearance"
-            tile: Ui.tint("magenta")
-            title: qsTr("Theme")
-            subtitle: qsTr("Pick another one below")
-            Label { objectName: "themeName"; text: backend.appearance.theme; color: Ui.muted }
-        }
-        SettingRow {
-            title: qsTr("Background")
-            subtitle: backend.appearance.background
-
-            PillButton {
-                objectName: "nextBackground"
-                text: qsTr("Next")
-                busy: backend.busy.indexOf("appearance.nextBackground") >= 0
-                onClicked: backend.run("appearance.nextBackground")
-            }
-        }
         SettingRow {
             title: qsTr("Font")
             subtitle: qsTr("Used by terminals, editors and the bar")
@@ -47,6 +81,16 @@ SettingsPage {
                 value: backend.appearance.icons
                 options: backend.appearance.iconSets.map(set => ({ value: set, label: set }))
                 onPicked: value => backend.run("appearance.icons", [value])
+            }
+        }
+        SettingRow {
+            title: qsTr("Background intros")
+            subtitle: qsTr("Play a theme's opening animation when its background appears")
+
+            Toggle {
+                objectName: "intros"
+                checked: backend.appearance.intros
+                onToggled: value => backend.run("appearance.intros", [value])
             }
         }
     }
@@ -83,113 +127,25 @@ SettingsPage {
                 onPicked: value => backend.run("appearance.transparency", [value])
             }
         }
-    }
+        SettingRow {
+            title: qsTr("Gaps")
+            subtitle: qsTr("Leave space around windows")
 
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: 8
-
-        Label {
-            Layout.leftMargin: 4
-            text: qsTr("Themes")
-            color: Ui.muted
-            font.pixelSize: 12
-            font.weight: Font.DemiBold
-            font.capitalization: Font.AllUppercase
-            font.letterSpacing: 0.6
-        }
-
-        GridLayout {
-            id: grid
-            Layout.fillWidth: true
-            columns: Math.max(2, Math.floor(width / 210))
-            columnSpacing: 14
-            rowSpacing: 14
-
-            Repeater {
-                model: backend.appearance.themes
-                delegate: Rectangle {
-                    id: card
-                    required property var modelData
-                    readonly property bool current: modelData.name === backend.appearance.theme
-                    objectName: "theme-" + modelData.folder
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: width * 0.56 + 40
-                    radius: Ui.radius
-                    color: Ui.panel
-                    border.width: current ? 2 : 1
-                    border.color: current ? theme.accent : area.containsMouse ? Ui.faint : Ui.line
-
-                    // The theme's own preview, or its colors when it ships none.
-                    Rectangle {
-                        id: preview
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.margins: 6
-                        height: parent.height - 46
-                        radius: Ui.round(Math.max(0, Ui.radius - 4))
-                        color: card.modelData.background || Ui.track
-                        clip: true
-
-                        Image {
-                            anchors.fill: parent
-                            visible: status === Image.Ready
-                            source: card.modelData.preview || ""
-                            fillMode: Image.PreserveAspectCrop
-                            asynchronous: true
-                            sourceSize.width: 480
-                        }
-                        Row {
-                            anchors.centerIn: parent
-                            spacing: 6
-                            visible: !card.modelData.preview
-                            Repeater {
-                                model: ["accent", "red", "yellow", "green", "blue", "magenta"]
-                                Rectangle {
-                                    required property string modelData
-                                    width: 14
-                                    height: 14
-                                    radius: Ui.round(7)
-                                    color: card.modelData[modelData] || "transparent"
-                                }
-                            }
-                        }
-                    }
-                    RowLayout {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        height: 40
-                        spacing: 8
-
-                        Label {
-                            Layout.fillWidth: true
-                            text: card.modelData.name
-                            color: Ui.strong
-                            font.pixelSize: 13
-                            font.weight: card.current ? Font.DemiBold : Font.Normal
-                            elide: Text.ElideRight
-                        }
-                        Icon { name: "check"; size: 15; color: theme.accent; visible: card.current }
-                    }
-                    MouseArea {
-                        id: area
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        enabled: !card.current && !page.changing
-                        onClicked: backend.run("appearance.theme", [card.modelData.name])
-                    }
-                }
+            Toggle {
+                objectName: "gaps"
+                checked: backend.appearance.gaps
+                onToggled: value => backend.run("appearance.gaps", [value])
             }
         }
-        Label {
-            Layout.leftMargin: 4
-            visible: backend.appearance.themes.length === 0
-            text: backend.appearance.loaded ? qsTr("No themes found") : qsTr("Loading themes…")
-            color: Ui.muted
+        SettingRow {
+            title: qsTr("Animations")
+            subtitle: qsTr("With blur and shadows; turn off on a slow graphics card")
+
+            Toggle {
+                objectName: "animations"
+                checked: backend.appearance.animations
+                onToggled: value => backend.run("appearance.animations", [value])
+            }
         }
     }
 }

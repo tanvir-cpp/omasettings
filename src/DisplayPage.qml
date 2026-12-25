@@ -5,21 +5,26 @@ import QtQuick.Layouts
 SettingsPage {
     id: page
     title: qsTr("Displays")
+    section: "display"
 
     readonly property var scales: [1, 1.25, 1.5, 1.6, 2, 2.5, 3]
 
+    // A display can end up black or unreadable, so a change to one is taken
+    // back unless someone who can see it says to keep it.
+    function change(action, monitor, value, previous) {
+        if (backend.run(action, [monitor, String(value)]))
+            keep.ask(action, [monitor, String(previous)])
+    }
+
     Group {
         SettingRow {
-            icon: "sun"
-            tile: Ui.tint("yellow")
             visible: backend.display.brightness >= 0
             title: qsTr("Brightness")
 
-            Label {
+            Value {
                 text: qsTr("%1%").arg(Math.round(brightness.value))
-                color: Ui.muted
                 horizontalAlignment: Text.AlignRight
-                Layout.preferredWidth: 44
+                Layout.preferredWidth: Ui.px(40)
             }
             Slide {
                 id: brightness
@@ -30,8 +35,6 @@ SettingsPage {
             }
         }
         SettingRow {
-            icon: "moon"
-            tile: Ui.tint("orange")
             title: qsTr("Night light")
             subtitle: qsTr("Warmer colors that are easier on the eyes after dark")
 
@@ -42,30 +45,29 @@ SettingsPage {
             }
         }
         SettingRow {
-            icon: "appearance"
-            tile: Ui.tint("cyan")
             visible: backend.display.textSize > 0
             title: qsTr("Text size")
             subtitle: qsTr("The bar, menus, apps and terminals together")
 
             PillButton {
-                implicitWidth: 34
+                implicitWidth: implicitHeight
                 text: "−"
-                enabled: backend.display.textSize > 8
+                enabled: backend.display.textSize > 9
                 onClicked: backend.run("display.textSize", [backend.display.textSize - 1])
             }
             Label {
                 objectName: "textSize"
                 text: qsTr("%1 px").arg(backend.display.textSize)
                 color: Ui.strong
+                font.pixelSize: Ui.px(13)
                 horizontalAlignment: Text.AlignHCenter
-                Layout.preferredWidth: 48
+                Layout.preferredWidth: Ui.px(44)
             }
             PillButton {
                 objectName: "textLarger"
-                implicitWidth: 34
+                implicitWidth: implicitHeight
                 text: "+"
-                enabled: backend.display.textSize < 32
+                enabled: backend.display.textSize < 20
                 onClicked: backend.run("display.textSize", [backend.display.textSize + 1])
             }
         }
@@ -89,6 +91,7 @@ SettingsPage {
                 subtitle: qsTr("Size and refresh rate")
 
                 Choice {
+                    objectName: "mode-" + monitor.modelData.name
                     value: monitor.modelData.mode
                     options: {
                         // The mode in use is listed even when the display's own list rounds it differently.
@@ -97,7 +100,7 @@ SettingsPage {
                             modes.unshift(monitor.modelData.mode)
                         return modes.map(mode => ({ value: mode, label: mode.replace("x", " × ").replace("@", "  ·  ").replace("Hz", " Hz") }))
                     }
-                    onPicked: value => backend.run("display.mode", [monitor.modelData.name, value])
+                    onPicked: value => page.change("display.mode", monitor.modelData.name, value, monitor.modelData.mode)
                 }
             }
             SettingRow {
@@ -114,7 +117,7 @@ SettingsPage {
                         all.sort((a, b) => a - b)
                         return all.map(scale => ({ value: scale, label: qsTr("%1%").arg(Math.round(scale * 100)) }))
                     }
-                    onPicked: value => backend.run("display.scale", [monitor.modelData.name, String(value)])
+                    onPicked: value => page.change("display.scale", monitor.modelData.name, value, monitor.modelData.scale)
                 }
             }
             SettingRow {
@@ -122,6 +125,7 @@ SettingsPage {
                 title: qsTr("Rotation")
 
                 Segments {
+                    objectName: "rotation-" + monitor.modelData.name
                     value: monitor.modelData.rotation
                     options: [
                         { value: 0, label: "0°" },
@@ -129,7 +133,7 @@ SettingsPage {
                         { value: 180, label: "180°" },
                         { value: 270, label: "270°" }
                     ]
-                    onPicked: value => backend.run("display.rotate", [monitor.modelData.name, String(value)])
+                    onPicked: value => page.change("display.rotate", monitor.modelData.name, value, monitor.modelData.rotation)
                 }
             }
         }
@@ -138,5 +142,36 @@ SettingsPage {
     Group {
         visible: backend.display.loaded && backend.display.monitors.length === 0
         SettingRow { dimmed: true; title: qsTr("No displays found") }
+    }
+
+    Sheet {
+        id: keep
+        objectName: "keepDisplay"
+        property string action
+        property var previous: []
+        property int left: 0
+        function ask(what, values) {
+            action = what
+            previous = values
+            left = 15
+            open()
+        }
+        heading: qsTr("Keep this display setting?")
+        text: qsTr("Going back to the previous one in %1 s.").arg(left)
+        acceptText: qsTr("Keep")
+        rejectText: qsTr("Go back")
+        onRejected: backend.run(action, previous)
+
+        Timer {
+            interval: 1000
+            repeat: true
+            running: keep.opened
+            onTriggered: if (--keep.left <= 0) keep.reject()
+        }
+        Connections {
+            target: backend
+            // It never took effect, so there is nothing to keep or take back.
+            function onErrorChanged() { if (backend.error !== "" && keep.opened) keep.close() }
+        }
     }
 }

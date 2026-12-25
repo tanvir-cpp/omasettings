@@ -2,33 +2,49 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// One setting: what it is on the leading side, its control on the trailing side.
+// One setting: what it is on the leading side, its control on the trailing
+// side, or underneath where the window is too narrow for both.
 Item {
     id: row
     property string title
     property string subtitle
     property string icon
-    property color tile: theme.accent
     property bool clickable: false
     property bool dimmed: false
+    readonly property bool isSettingRow: true
+    readonly property bool found: visible && !dimmed && Ui.matches(title)
     default property alias trailing: trail.data
     signal clicked()
 
+    readonly property bool stacked: trail.implicitWidth > 0
+        && width - 2 * Ui.px(18) - trail.implicitWidth - Ui.px(14) - (icon !== "" ? Ui.px(32) : 0)
+           < Math.min(Ui.px(180), Math.max(words.advanceWidth, moreWords.advanceWidth))
+
     Layout.fillWidth: true
-    implicitHeight: Math.max(58, labels.implicitHeight + 26)
+    implicitHeight: Math.max(Ui.px(56), grid.implicitHeight + Ui.px(24))
+
+    activeFocusOnTab: clickable
+    Keys.onSpacePressed: if (clickable) clicked()
+    Keys.onReturnPressed: if (clickable) clicked()
+    Accessible.role: clickable ? Accessible.Button : Accessible.StaticText
+    Accessible.name: title
+    Accessible.description: subtitle
 
     Rectangle {
         anchors.fill: parent
         anchors.margins: 1
         radius: Ui.radius
-        visible: row.clickable
-        color: tap.pressed ? Ui.press : tap.containsMouse ? Ui.hover : "transparent"
+        color: row.found ? Ui.tinted
+               : !row.clickable ? "transparent" : tap.pressed ? Ui.press : tap.containsMouse ? Ui.hover : "transparent"
+        border.color: theme.accent
+        border.width: row.activeFocus ? 2 : 0
     }
     MouseArea {
         id: tap
         anchors.fill: parent
         enabled: row.clickable
         hoverEnabled: row.clickable
+        cursorShape: row.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: row.clicked()
     }
 
@@ -36,46 +52,48 @@ Item {
     Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: 18
-        anchors.rightMargin: 18
+        anchors.leftMargin: Ui.px(18)
+        anchors.rightMargin: Ui.px(18)
         height: 1
         color: Ui.line
         visible: row.y > 0
     }
 
-    RowLayout {
-        anchors.fill: parent
-        anchors.leftMargin: 18
-        anchors.rightMargin: 18
-        spacing: 14
+    // How wide the text would like to be, whatever room it gets.
+    TextMetrics { id: words; text: row.title; font.pixelSize: Ui.px(14) }
+    TextMetrics { id: moreWords; text: row.subtitle; font.pixelSize: Ui.px(12) }
 
-        Rectangle {
+    GridLayout {
+        id: grid
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: Ui.px(18)
+        anchors.rightMargin: Ui.px(18)
+        columnSpacing: Ui.px(14)
+        rowSpacing: Ui.px(10)
+
+        Icon {
+            Layout.row: 0
+            Layout.column: 0
             visible: row.icon !== ""
-            Layout.preferredWidth: 30
-            Layout.preferredHeight: 30
-            radius: Ui.round(8)
-            color: Qt.rgba(row.tile.r, row.tile.g, row.tile.b, 0.16)
-
-            Icon {
-                anchors.centerIn: parent
-                name: row.icon
-                color: row.tile
-                size: 17
-            }
+            name: row.icon
+            color: Ui.muted
         }
 
         ColumnLayout {
-            id: labels
+            Layout.row: 0
+            Layout.column: 1
             Layout.fillWidth: true
             spacing: 2
-            opacity: row.dimmed ? 0.5 : 1
+            opacity: row.dimmed ? 0.6 : 1
 
             Label {
                 Layout.fillWidth: true
                 text: row.title
                 horizontalAlignment: Text.AlignLeft
                 color: Ui.strong
-                font.pixelSize: 14
+                font.pixelSize: Ui.px(14)
                 elide: Text.ElideRight
             }
             Label {
@@ -84,16 +102,26 @@ Item {
                 text: row.subtitle
                 horizontalAlignment: Text.AlignLeft
                 color: Ui.muted
-                font.pixelSize: 12
+                font.pixelSize: Ui.px(12)
                 wrapMode: Text.Wrap
-                maximumLineCount: 2
+                maximumLineCount: 3
                 elide: Text.ElideRight
             }
         }
 
         RowLayout {
             id: trail
-            spacing: 10
+            Layout.row: row.stacked ? 1 : 0
+            Layout.column: row.stacked ? 1 : 2
+            // Never wider than its controls ask for, and narrower only where
+            // it has the line to itself.
+            Layout.fillWidth: row.stacked
+            Layout.alignment: row.stacked ? Qt.AlignLeft : Qt.AlignRight
+            Layout.maximumWidth: implicitWidth
+            // Never by its width: what is in a hidden layout counts as hidden
+            // too, so one that hid while empty could not come back.
+            visible: children.length > 0
+            spacing: Ui.px(10)
         }
     }
 }

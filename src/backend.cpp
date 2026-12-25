@@ -19,12 +19,23 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <algorithm>
 #include <memory>
 
 namespace {
 
 const QStringList sectionNames = {"network", "bluetooth", "display", "sound",  "appearance", "desktop",
-                                  "power",   "input",     "apps",    "region", "about"};
+                                  "power",   "input",     "apps",    "region", "security",   "about",
+                                  "updates"};
+
+// The coding agents Omarchy can make the default.
+const QStringList agents = {"claude",  "codex",    "opencode", "pi",   "omp",   "ori",   "agy", "copilot",
+                            "cursor-agent", "grok", "kimi",    "qwen", "amp",   "crush", "devin", "dsh",
+                            "mcode",   "muse",     "freebuff", "kilo", "hermes", "openclaw"};
+
+// What a background can be: the kinds omarchy-theme-bg-next cycles through.
+const QStringList pictures = {"*.jpg", "*.jpeg", "*.png", "*.gif", "*.bmp", "*.webp"};
+const QStringList videos = {"*.mp4", "*.m4v", "*.mov", "*.webm", "*.mkv", "*.avi"};
 
 // The commands behind each choice of default app, to tell which are installed.
 const QList<QPair<QString, QString>> appCommands = {
@@ -50,6 +61,7 @@ QStringList lines(const QByteArray &output) {
 QVariant parseText(const QByteArray &output, int exitCode) { return exitCode == 0 ? text(output) : QString(); }
 QVariant parseLines(const QByteArray &output, int exitCode) { return exitCode == 0 ? lines(output) : QStringList(); }
 QVariant parseSucceeded(const QByteArray &, int exitCode) { return exitCode == 0; }
+QVariant parseFailed(const QByteArray &, int exitCode) { return exitCode != 0; }
 
 QVariant parseJsonMap(const QByteArray &output, int) { return QJsonDocument::fromJson(output).object().toVariantMap(); }
 QVariant parseJsonList(const QByteArray &output, int) { return QJsonDocument::fromJson(output).array().toVariantList(); }
@@ -178,12 +190,11 @@ QVariant parseLayout(const QByteArray &output, int) {
     return QJsonDocument::fromJson(output).object().value("str").toString();
 }
 
-// The last thing a failed command said, without the colors it said it in.
-QString failureText(const QByteArray &errors, const QByteArray &output) {
-    QString message = QString::fromUtf8(errors.trimmed().isEmpty() ? output : errors);
-    message.remove(QRegularExpression("\x1b\\[[0-9;?]*[A-Za-z]"));
-    const QStringList all = lines(message.toUtf8());
-    return all.isEmpty() ? QString() : all.last();
+// 0 is an update and 1 is none. Anything else means it could not find out,
+// which must never read as being up to date.
+QVariant parseUpdate(const QByteArray &output, int exitCode) {
+    const QString state = exitCode == 0 ? "available" : exitCode == 1 ? "current" : "unknown";
+    return QVariantMap{{"state", state}, {"detail", exitCode == 0 ? lines(output).value(0) : QString()}};
 }
 
 QString titleCase(const QString &folder) {
@@ -191,6 +202,14 @@ QString titleCase(const QString &folder) {
     for (QString &word : words)
         word[0] = word[0].toUpper();
     return words.join(' ');
+}
+
+// The last thing a failed command said, without the colors it said it in.
+QString failureText(const QByteArray &errors, const QByteArray &output) {
+    QString message = QString::fromUtf8(errors.trimmed().isEmpty() ? output : errors);
+    message.remove(QRegularExpression("\x1b\\[[0-9;?]*[A-Za-z]"));
+    const QStringList all = lines(message.toUtf8());
+    return all.isEmpty() ? QString() : all.last();
 }
 
 } // namespace
@@ -209,6 +228,7 @@ Backend::Backend(const Options &options, QObject *parent) : QObject(parent), m_o
     for (const QString &name : sectionNames) {
         auto *map = new Section(this);
         map->insert("loaded", false);
+        map->insert("reading", false);
         m_sections.insert(name, map);
     }
     addProbes();
@@ -238,6 +258,8 @@ void Backend::addProbes() {
               return QVariant(QJsonDocument::fromJson(output).object().value("interfaces").toArray().toVariantList());
           });
     probe("network", "dns", none, {"omarchy", "dns"}, parseText);
+    probe("network", "band", map, {"omarchy", "network", "wifi", "band", "--json"}, parseJsonMap);
+    probe("network", "region", none, {"omarchy", "region"}, parseText);
 
     probe("bluetooth", "status", map, {"omarchy", "bluetooth", "status", "--json"}, parseJsonMap);
     probe("bluetooth", "devices", list, {"omarchy", "bluetooth", "list", "--all", "--json"}, parseJsonList);
@@ -247,10 +269,18 @@ void Backend::addProbes() {
     probe("display", "textSize", 0, {"omarchy", "display", "text", "size"}, parseTextSize);
     probe("display", "nightlight", false, {"omarchy", "toggle", "nightlight", "--status"}, parseEnabled);
 
+
     probe("sound", "outputs", list, {"pactl", "-f", "json", "list", "sinks"}, parseAudio);
     probe("sound", "inputs", list, {"pactl", "-f", "json", "list", "sources"}, parseAudio);
     probe("sound", "output", none, {"pactl", "get-default-sink"}, parseText);
     probe("sound", "input", none, {"pactl", "get-default-source"}, parseText);
+    // Only some laptops have a speaker tuning made for them.
+    probe("sound", "tunable", false, {"omarchy", "audio", "tuning", "match"}, [](const QByteArray &output, int exitCode) {
+        return QVariant(exitCode == 0 && !text(output).isEmpty());
+    });
+    probe("sound", "tuned", false, {"omarchy", "audio", "tuning", "status"}, [](const QByteArray &output, int) {
+        return QVariant(QRegularExpression("Installed:\\s+yes").match(QString::fromUtf8(output)).hasMatch());
+    });
 
     probe("appearance", "theme", none, {"omarchy", "theme", "current"}, parseText);
     probe("appearance", "themes", list, {"omarchy", "theme", "list", "--folders"},
@@ -260,6 +290,17 @@ void Backend::addProbes() {
     probe("appearance", "icons", none, {"omarchy", "icons", "current"}, parseText);
     probe("appearance", "iconSets", QStringList(), {"omarchy", "icons", "list"}, parseLines);
     probe("appearance", "background", none, {"omarchy", "theme", "bg", "current"}, parseText);
+    // The shell knows the one it is showing before the link on disk follows.
+    probe("appearance", "backgroundPath", none, {"omarchy-shell", "shell", "selectedBackground"},
+          [this](const QByteArray &output, int exitCode) {
+              if (exitCode == 0 && text(output).startsWith('/'))
+                  return QVariant(text(output));
+              return QVariant(QFileInfo(m_options.home + "/.local/state/omarchy/current/background").symLinkTarget());
+          });
+    local("appearance", "backgrounds", list, [this] { return QVariant(backgrounds()); });
+    probe("appearance", "intros", true, {"omarchy", "theme", "bg", "intro", "status"}, parseSucceeded);
+    probe("appearance", "gaps", true, {"omarchy", "hyprland", "toggle", "enabled", "window-no-gaps"}, parseFailed);
+    probe("appearance", "animations", true, {"omarchy", "hyprland", "animations", "off"}, parseFailed);
     probe("appearance", "corners", none, {"omarchy", "hyprland", "corners"}, parseText);
     probe("appearance", "transparency", none, {"omarchy", "hyprland", "window", "transparency"}, parseText);
 
@@ -270,6 +311,11 @@ void Backend::addProbes() {
     probe("desktop", "dockBackground", none, {"omarchy", "dock", "background"}, parseText);
     probe("desktop", "layout", none, {"omarchy", "hyprland", "workspace", "layout", "default"}, parseText);
 
+    probe("desktop", "square", false, {"omarchy", "hyprland", "toggle", "enabled", "single-window-aspect-ratio"},
+          parseSucceeded);
+    probe("desktop", "silenced", false, {"omarchy-shell", "notifications", "isDnd"},
+          [](const QByteArray &output, int exitCode) { return QVariant(exitCode == 0 && text(output) == "on"); });
+
     probe("power", "profiles", QVariantMap{{"available", QStringList()}, {"active", QString()}},
           {"omarchy", "powerprofiles", "list", "--active-state"}, parseProfiles);
     probe("power", "hasBattery", false, {"omarchy", "battery", "present"}, parseSucceeded);
@@ -277,20 +323,21 @@ void Backend::addProbes() {
     probe("power", "chargeLimit", none, {"omarchy", "battery", "limit", "status"}, parseText);
     probe("power", "stayAwake", false, {"omarchy", "toggle", "idle", "status"}, parseEnabled);
     // The toggle is "screensaver off", so the screensaver is on when it fails.
-    probe("power", "screensaver", true, {"omarchy-toggle-enabled", "screensaver-off"},
-          [](const QByteArray &, int exitCode) { return QVariant(exitCode != 0); });
+    probe("power", "screensaver", true, {"omarchy-toggle-enabled", "screensaver-off"}, parseFailed);
 
     probe("input", "touchpadDevice", none, {"omarchy-hw-touchpad"}, parseText);
-    // A touchpad turned off is remembered as its name in this file.
-    local("input", "touchpad", true, [this] {
-        return QVariant(!QFile::exists(m_options.home + "/.local/state/omarchy/toggles/hypr/touchpad-disabled-name"));
-    });
+    local("input", "touchpad", true, [this] { return QVariant(touchDeviceOn("touchpad")); });
+    probe("input", "touchscreenDevice", none, {"omarchy-hw-touchscreen"}, parseText);
+    local("input", "touchscreen", true, [this] { return QVariant(touchDeviceOn("touchscreen")); });
+    local("input", "backlight", -1, [this] { return keyboardLight(); });
     probe("input", "topRow", none, {"omarchy", "device", "keyboard", "toprow"}, parseText);
     probe("input", "layout", none, {"hyprctl", "getoption", "input:kb_layout", "-j"}, parseLayout);
 
     probe("apps", "browser", none, {"omarchy", "default", "browser"}, parseText);
     probe("apps", "terminal", none, {"omarchy", "default", "terminal"}, parseText);
     probe("apps", "editor", none, {"omarchy", "default", "editor"}, parseEditor);
+    probe("apps", "agent", none, {"omarchy", "default", "agent"}, parseText);
+    probe("apps", "dictation", none, {"omarchy", "default", "dictation"}, parseText);
     local("apps", "installed", map, [this] { return installed(); });
 
     probe("region", "language", none, {"omarchy", "language"}, parseText);
@@ -301,14 +348,27 @@ void Backend::addProbes() {
     probe("region", "timezone", none, {"timedatectl", "show", "-p", "Timezone", "--value"}, parseText);
     probe("region", "timezones", QStringList(), {"timedatectl", "list-timezones"}, parseLines);
 
+    probe("region", "cjk", none, {"omarchy", "font", "cjk"}, parseText);
+
+    probe("security", "fingerprint", false, {"omarchy", "hw", "fingerprint"}, parseSucceeded);
+    // What setting either up leaves behind, in files anyone can read.
+    const QString pam = (m_options.binDirectory.isEmpty() ? QString() : m_options.binDirectory) + "/etc/pam.d/";
+    local("security", "fingerprintSet", false,
+          [pam] { return QVariant(QFile::exists(pam + "omarchy-lock-fingerprint")); });
+    local("security", "fido2", false, [pam] {
+        QFile file(pam + "sudo");
+        return QVariant(file.open(QIODevice::ReadOnly) && file.readAll().contains("pam_u2f.so"));
+    });
+    probe("security", "sshd", false, {"systemctl", "is-enabled", "sshd"}, parseSucceeded);
+    probe("security", "sshAgent", false, {"systemctl", "--user", "is-enabled", "gcr-ssh-agent.socket"}, parseSucceeded);
+
     local("about", "machine", map, [this] { return QVariant(machine()); });
     probe("about", "version", none, {"omarchy", "version"}, parseText);
     probe("about", "channel", none, {"omarchy", "channel", "current"}, parseText);
     probe("about", "updated", none, {"omarchy", "version", "pkgs"}, parseText);
-    // Asks the package mirrors, so it lands seconds after the rest.
-    probe("about", "updateAvailable", false, {"omarchy", "update", "available"}, parseSucceeded);
-    probe("about", "updateChecked", false, {"omarchy", "update", "available"},
-          [](const QByteArray &, int) { return QVariant(true); });
+
+    probe("updates", "update", QVariantMap{{"state", "unknown"}, {"detail", QString()}}, {"omarchy", "update", "available"},
+          parseUpdate);
 }
 
 QVariant Backend::themes(const QByteArray &folders) const {
@@ -335,6 +395,49 @@ QVariant Backend::themes(const QByteArray &folders) const {
         result << theme;
     }
     return result;
+}
+
+// The current theme's backgrounds and the user's own for it, in the order
+// Omarchy steps through them. A video is listed without a picture to show.
+QVariantList Backend::backgrounds() const {
+    const QString state = m_options.home + "/.local/state/omarchy/current";
+    QFile file(state + "/theme.name");
+    const QString name = file.open(QIODevice::ReadOnly) ? text(file.readAll()) : QString();
+    QStringList folders;
+    if (!name.isEmpty())
+        folders << m_options.home + "/.config/omarchy/backgrounds/" + name;
+    folders << state + "/theme/backgrounds";
+    static const QRegularExpression number("^\\d+-");
+    QVariantList result;
+    for (const QString &folder : std::as_const(folders)) {
+        for (const QFileInfo &info : QDir(folder).entryInfoList(pictures + videos, QDir::Files, QDir::Name)) {
+            const bool video = QDir::match(videos, info.fileName());
+            result << QVariantMap{{"path", info.absoluteFilePath()},
+                                  {"name", titleCase(info.completeBaseName().remove(number))},
+                                  {"video", video},
+                                  {"picture", video ? QString() : QUrl::fromLocalFile(info.absoluteFilePath()).toString()}};
+        }
+    }
+    return result;
+}
+
+// The keyboard's backlight in percent, or -1 when it has none.
+QVariant Backend::keyboardLight() const {
+    const QDir leds(m_options.binDirectory.isEmpty() ? "/sys/class/leds" : m_options.binDirectory + "/leds");
+    const QStringList found = leds.entryList({"*kbd_backlight*"}, QDir::Dirs | QDir::NoDotAndDotDot);
+    if (found.isEmpty())
+        return -1;
+    const auto number = [&](const QString &name) {
+        QFile file(leds.filePath(found.first() + '/' + name));
+        return file.open(QIODevice::ReadOnly) ? text(file.readAll()).toInt() : 0;
+    };
+    const int most = number("max_brightness");
+    return most > 0 ? qRound(100.0 * number("brightness") / most) : -1;
+}
+
+// One turned off is remembered as its name in this file.
+bool Backend::touchDeviceOn(const QString &kind) const {
+    return !QFile::exists(m_options.home + "/.local/state/omarchy/toggles/hypr/" + kind + "-disabled-name");
 }
 
 QVariant Backend::installed() const {
@@ -426,6 +529,13 @@ void Backend::refresh(const QString &name) {
         m_again[name] = true;
         return;
     }
+    // Asked once, and again after something that may have changed the answer,
+    // not each time the window comes back to the front.
+    if (name == "about" && m_updatesStale)
+        refresh("updates");
+    if (name == "updates")
+        m_updatesStale = false;
+    map->insert("reading", true);
     int count = 0;
     for (const Probe &probe : std::as_const(m_probes)) {
         if (probe.section == name && !probe.local)
@@ -438,6 +548,7 @@ void Backend::refresh(const QString &name) {
         if (--m_pending[name] > 0)
             return;
         map->insert("loaded", true);
+        map->insert("reading", false);
         if (m_again.take(name))
             refresh(name);
         else
@@ -453,7 +564,7 @@ void Backend::refresh(const QString &name) {
         const QString key = probe.key;
         const Parser parse = probe.parse;
         const QVariant fallback = probe.fallback;
-        execute({probe.command, {}}, 30000, false,
+        execute({probe.command}, name == "updates" ? 90000 : 30000, false,
                 [map, key, parse, fallback, landed](int exitCode, const QByteArray &output, const QByteArray &) {
                     // A command that isn't there leaves the fallback, which
                     // each page reads as "this machine doesn't have it".
@@ -467,8 +578,9 @@ void Backend::refresh(const QString &name) {
 void Backend::settleIfIdle() {
     if (!m_busy.isEmpty())
         return;
-    for (int pending : std::as_const(m_pending)) {
-        if (pending > 0)
+    for (auto it = m_pending.cbegin(); it != m_pending.cend(); ++it) {
+        // No control shows a value from the update check, so none waits for it.
+        if (it.value() > 0 && it.key() != "updates")
             return;
     }
     emit settled();
@@ -514,10 +626,21 @@ bool Backend::specFor(const QString &action, const QVariantList &arguments, Spec
         spec.key = action + ':' + first;
         spec.commands = {{{"omarchy", "network", "wifi", "forget", "--", first}, {}}};
     } else if (action == "network.dns") {
-        if (!oneOf(first, {"Cloudflare", "Google", "AliDNS", "DHCP"}))
+        if (!oneOf(first, {"Cloudflare", "Google", "AliDNS", "DHCP", "Custom"}))
             return false;
-        spec.commands = {{terminal + QStringList{"omarchy", "dns", first}, {}}};
+        // Omarchy lets the user pick a provider without a password, and shows
+        // its own prompt where it can't. Only servers of one's own are typed in
+        // a terminal.
+        const QStringList dns = {"omarchy", "dns", first};
+        spec.commands = {{first == "Custom" ? terminal + dns : dns}};
         spec.timeout = 0;
+    } else if (action == "network.band") {
+        if (!oneOf(first, {"auto", "2.4", "5", "6"}))
+            return false;
+        spec.commands = {{{"omarchy", "network", "wifi", "band", first}}};
+        spec.timeout = 60000;
+    } else if (action == "network.qr") {
+        spec.commands = {{{"omarchy-shell", "shell", "summon", "omarchy.wifiqr"}}};
     } else if (action == "bluetooth.power") {
         spec.commands = {{{"omarchy", "bluetooth", onOff()}, {}}};
     } else if (action == "bluetooth.scan") {
@@ -534,15 +657,20 @@ bool Backend::specFor(const QString &action, const QVariantList &arguments, Spec
         spec.commands = {{{"omarchy", "brightness", "display", "--no-osd", QString::number(percent) + '%'}, {}}};
     } else if (action == "display.textSize") {
         const int size = arguments.value(0).toInt();
-        if (size < 8 || size > 32)
+        // What omarchy display text size takes.
+        if (size < 9 || size > 20)
             return false;
         spec.commands = {{{"omarchy", "display", "text", "size", QString::number(size)}, {}}};
         spec.optimisticKey = "textSize";
         spec.optimisticValue = size;
     } else if (action == "display.nightlight") {
-        spec.commands = {{{"omarchy", "toggle", "nightlight"}, {}}};
+        const bool wanted = arguments.value(0).toBool();
+        spec.commands = {{{"omarchy", "toggle", "nightlight"}, {}, {"omarchy", "toggle", "nightlight", "--status"},
+                          [wanted](const QByteArray &output, int exitCode) {
+                              return exitCode == 0 && parseEnabled(output, exitCode).toBool() == wanted;
+                          }}};
         spec.optimisticKey = "nightlight";
-        spec.optimisticValue = arguments.value(0).toBool();
+        spec.optimisticValue = wanted;
     } else if (action == "display.scale") {
         bool ok = false;
         const double scale = second.toDouble(&ok);
@@ -583,6 +711,32 @@ bool Backend::specFor(const QString &action, const QVariantList &arguments, Spec
         spec.commands = {{{"omarchy", "audio", action.section('.', 1), "set", "default", first, second}, {}}};
         spec.optimisticKey = action.section('.', 1);
         spec.optimisticValue = second;
+    } else if (action == "sound.tuning") {
+        spec.commands = {{{"omarchy", "audio", "tuning", onOff()}}};
+        spec.optimisticKey = "tuned";
+        spec.optimisticValue = arguments.value(0).toBool();
+    } else if (action == "appearance.background") {
+        // Only one of the backgrounds on offer, never any path at all.
+        const QVariantList offered = backgrounds();
+        if (std::none_of(offered.begin(), offered.end(),
+                         [&](const QVariant &one) { return one.toMap().value("path").toString() == first; }))
+            return false;
+        spec.commands = {{{"omarchy", "theme", "bg", "set", first}}};
+        spec.optimisticKey = "backgroundPath";
+        spec.optimisticValue = first;
+    } else if (action == "appearance.intros") {
+        spec.commands = {{{"omarchy", "theme", "bg", "intro", arguments.value(0).toBool() ? "enable" : "disable"}}};
+        spec.optimisticKey = "intros";
+        spec.optimisticValue = arguments.value(0).toBool();
+    } else if (action == "appearance.gaps") {
+        // Omarchy's flag is for having none.
+        spec.commands = {{{"omarchy", "hyprland", "toggle", "window-no-gaps", arguments.value(0).toBool() ? "off" : "on"}}};
+        spec.optimisticKey = "gaps";
+        spec.optimisticValue = arguments.value(0).toBool();
+    } else if (action == "appearance.animations") {
+        spec.commands = {{{"omarchy", "toggle", "animations", onOff()}}};
+        spec.optimisticKey = "animations";
+        spec.optimisticValue = arguments.value(0).toBool();
     } else if (action == "appearance.theme") {
         if (!word(first))
             return false;
@@ -648,25 +802,42 @@ bool Backend::specFor(const QString &action, const QVariantList &arguments, Spec
         spec.commands = {{{"omarchy", "hyprland", "workspace", "layout", "default", first}, {}}};
         spec.optimisticKey = "layout";
         spec.optimisticValue = first;
+    } else if (action == "desktop.square") {
+        spec.commands = {{{"omarchy", "hyprland", "toggle", "single-window-aspect-ratio", onOff()}}};
+        spec.optimisticKey = "square";
+        spec.optimisticValue = arguments.value(0).toBool();
+    } else if (action == "desktop.silenced") {
+        const QByteArray wanted = arguments.value(0).toBool() ? "on" : "off";
+        spec.commands = {{{"omarchy", "toggle", "notification", "silencing"}, {}, {"omarchy-shell", "notifications", "isDnd"},
+                          [wanted](const QByteArray &output, int exitCode) {
+                              return exitCode == 0 && output.trimmed() == wanted;
+                          }}};
+        spec.optimisticKey = "silenced";
+        spec.optimisticValue = arguments.value(0).toBool();
     } else if (action == "power.profile") {
         if (!oneOf(first, {"power-saver", "balanced", "performance"}))
             return false;
         spec.commands = {{{"omarchy", "powerprofiles", "set", "autodetect", first}, {}}};
     } else if (action == "power.chargeLimit") {
-        spec.commands = {{{"omarchy", "battery", "limit", onOff()}, {}}};
+        if (!oneOf(first, {"on", "once", "off"}))
+            return false;
+        spec.commands = {{{"omarchy", "battery", "limit", first}, {}}};
         spec.optimisticKey = "chargeLimit";
-        spec.optimisticValue = QString(onOff());
+        spec.optimisticValue = first;
     } else if (action == "power.stayAwake") {
         spec.commands = {{{"omarchy", "toggle", "idle", arguments.value(0).toBool() ? "stay-awake" : "allow-idle"}, {}}};
         spec.optimisticKey = "stayAwake";
         spec.optimisticValue = arguments.value(0).toBool();
     } else if (action == "power.screensaver") {
-        spec.commands = {{{"omarchy", "toggle", "screensaver"}, {}}};
+        const bool wanted = arguments.value(0).toBool();
+        spec.commands = {{{"omarchy", "toggle", "screensaver"}, {}, {"omarchy-toggle-enabled", "screensaver-off"},
+                          // 0 is off and 1 is on; anything else is no answer.
+                          [wanted](const QByteArray &, int exitCode) { return exitCode == (wanted ? 1 : 0); }}};
         spec.optimisticKey = "screensaver";
-        spec.optimisticValue = arguments.value(0).toBool();
-    } else if (action == "input.touchpad") {
-        spec.commands = {{{"omarchy", "device", "touchpad", onOff()}, {}}};
-        spec.optimisticKey = "touchpad";
+        spec.optimisticValue = wanted;
+    } else if (oneOf(action, {"input.touchpad", "input.touchscreen"})) {
+        spec.commands = {{{"omarchy", "device", action.section('.', 1), onOff()}, {}}};
+        spec.optimisticKey = action.section('.', 1);
         spec.optimisticValue = arguments.value(0).toBool();
     } else if (action == "input.topRow") {
         if (!oneOf(first, {"mediakeys", "fnkeys"}))
@@ -674,7 +845,14 @@ bool Backend::specFor(const QString &action, const QVariantList &arguments, Spec
         spec.commands = {{terminal + QStringList{"omarchy", "device", "keyboard", "toprow", first}, {}}};
         spec.timeout = 0;
     } else if (action == "input.layouts") {
-        spec.commands = {{terminal + QStringList{"omarchy", "setup", "keyboard"}, {}}};
+        spec.commands = {{{"omarchy", "setup", "keyboard"}, {}}};
+        spec.timeout = 0;
+    } else if (action == "input.backlight") {
+        if (!oneOf(first, {"up", "down"}))
+            return false;
+        spec.commands = {{{"omarchy", "brightness", "keyboard", "--no-osd", first}}};
+    } else if (action == "input.methods") {
+        spec.commands = {{{"omarchy", "setup", "input"}}};
         spec.timeout = 0;
     } else if (oneOf(action, {"apps.browser", "apps.terminal", "apps.editor"})) {
         bool known = false;
@@ -687,6 +865,23 @@ bool Backend::specFor(const QString &action, const QVariantList &arguments, Spec
         spec.timeout = 0;
         spec.optimisticKey = action.section('.', 1);
         spec.optimisticValue = first;
+    } else if (action == "apps.agent") {
+        if (!agents.contains(first))
+            return false;
+        // --select picks one without opening it, and installs most that are
+        // missing. These two install only through the plain form.
+        if (oneOf(first, {"hermes", "openclaw"}))
+            spec.commands = {{{"omarchy", "default", "agent", first}}};
+        else
+            spec.commands = {{{"omarchy", "default", "agent", "--select", first}}};
+        spec.timeout = 0;
+        spec.optimisticKey = "agent";
+        spec.optimisticValue = first;
+    } else if (action == "apps.dictation") {
+        if (!oneOf(first, {"hex", "superwhisper", "voxtype"}))
+            return false;
+        spec.commands = {{{"omarchy", "default", "dictation", first}}};
+        spec.timeout = 0;
     } else if (action == "region.language") {
         if (!QRegularExpression("^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$").match(first).hasMatch())
             return false;
@@ -702,10 +897,52 @@ bool Backend::specFor(const QString &action, const QVariantList &arguments, Spec
     } else if (action == "region.timezone") {
         if (!QRegularExpression("^[A-Za-z0-9_+/-]+$").match(first).hasMatch() || !word(first))
             return false;
-        spec.commands = {{terminal + QStringList{"sudo", "timedatectl", "set-timezone", first}, {}}};
+        // Omarchy grants this one without a password. Where it doesn't,
+        // timedatectl asks for one in a window of its own.
+        Command change{{"sudo", "-n", "timedatectl", "set-timezone", first}};
+        change.otherwise = QStringList{"timedatectl", "set-timezone", first};
+        Command clock{{"omarchy-shell", "-q", "omarchy.clock", "refresh"}};
+        clock.optional = true;
+        spec.commands = {change, clock};
+        spec.timeout = 0;
+        spec.optimisticKey = "timezone";
+        spec.optimisticValue = first;
+    } else if (action == "region.cjk") {
+        if (!oneOf(first, {"default", "jp", "kr", "sc", "tc", "hk"}))
+            return false;
+        spec.commands = {{{"omarchy", "font", "cjk", first}}};
+        spec.timeout = 60000;
+        spec.optimisticKey = "cjk";
+        spec.optimisticValue = first;
+    } else if (action == "security.fingerprint") {
+        spec.commands = {{{"omarchy", "setup", "security", "fingerprint"}}};
+        spec.timeout = 0;
+    } else if (oneOf(action, {"security.fido2", "security.removeFido2", "security.removeFingerprint", "security.sshd",
+                              "security.sshAgent", "security.password"})) {
+        static const QHash<QString, QStringList> setups = {
+            {"security.fido2", {"omarchy", "setup", "security", "fido2"}},
+            {"security.removeFido2", {"omarchy", "remove", "security", "fido2"}},
+            {"security.removeFingerprint", {"omarchy", "remove", "security", "fingerprint"}},
+            {"security.password", {"omarchy", "drive", "password", "--login"}}};
+        const bool on = arguments.value(0).toBool();
+        QStringList setup = setups.value(action);
+        if (action == "security.sshd")
+            setup = {"omarchy", on ? "setup" : "remove", "security", "sshd"};
+        else if (action == "security.sshAgent")
+            setup = on ? QStringList{"omarchy", "setup", "security", "ssh", "agent"}
+                       : QStringList{"omarchy", "remove", "service", "ssh", "agent"};
+        spec.commands = {{terminal + setup}};
         spec.timeout = 0;
     } else if (action == "about.hostname") {
         spec.commands = {{terminal + QStringList{"omarchy", "setup", "hostname"}, {}}};
+        spec.timeout = 0;
+    } else if (action == "about.channel") {
+        if (!oneOf(first, {"stable", "rc", "edge"}))
+            return false;
+        spec.commands = {{terminal + QStringList{"omarchy", "channel", "set", first}}};
+        spec.timeout = 0;
+    } else if (action == "about.firmware") {
+        spec.commands = {{terminal + QStringList{"omarchy", "update", "firmware"}}};
         spec.timeout = 0;
     } else if (action == "about.update") {
         spec.commands = {{terminal + QStringList{"omarchy", "update"}, {}}};
@@ -746,22 +983,42 @@ void Backend::step(const Spec &spec, int index) {
         return;
     }
     const Command command = spec.commands.at(index);
-    execute(command, spec.timeout, true,
-            [this, spec, index, command](int exitCode, const QByteArray &output, const QByteArray &errors) {
-                if (exitCode == 0) {
+    if (command.question.isEmpty()) {
+        perform(spec, index, command.argv, command.otherwise);
+        return;
+    }
+    execute({command.question}, 20000, true,
+            [this, spec, index, command](int exitCode, const QByteArray &output, const QByteArray &) {
+                if (command.alreadyDone(output, exitCode))
                     step(spec, index + 1);
+                else
+                    perform(spec, index, command.argv, command.otherwise);
+            });
+}
+
+void Backend::perform(const Spec &spec, int index, const QStringList &argv, const QStringList &otherwise) {
+    execute({argv, spec.commands.at(index).input}, spec.timeout, true,
+            [this, spec, index, argv, otherwise](int exitCode, const QByteArray &output, const QByteArray &errors) {
+                if (exitCode == 0 || spec.commands.at(index).optional) {
+                    step(spec, index + 1);
+                    return;
+                }
+                if (!otherwise.isEmpty()) {
+                    perform(spec, index, otherwise, {});
                     return;
                 }
                 QString failure = failureText(errors, output);
                 if (exitCode == -2)
-                    failure = tr("%1 is not installed").arg(command.argv.first());
+                    failure = tr("%1 is not installed").arg(argv.first());
                 else if (failure.isEmpty())
-                    failure = tr("%1 failed").arg(command.argv.join(' '));
+                    failure = tr("%1 failed").arg(argv.join(' '));
                 finish(spec, failure);
             });
 }
 
 void Backend::finish(const Spec &spec, const QString &failure) {
+    if (spec.key == "about.update" || spec.key == "about.channel")
+        m_updatesStale = true;
     m_busy.removeAll(spec.key);
     emit busyChanged();
     if (!failure.isEmpty())

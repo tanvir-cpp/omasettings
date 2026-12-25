@@ -5,6 +5,7 @@ import QtQuick.Layouts
 SettingsPage {
     id: page
     title: qsTr("Default Apps")
+    section: "apps"
 
     // An app that isn't installed yet says so, since picking it installs it.
     function choices(list) {
@@ -17,8 +18,6 @@ SettingsPage {
         note: qsTr("Picking an app that isn't installed opens a terminal to install it.")
 
         SettingRow {
-            icon: "region"
-            tile: Ui.tint("blue")
             title: qsTr("Web browser")
             subtitle: qsTr("Opens links")
 
@@ -39,8 +38,6 @@ SettingsPage {
             }
         }
         SettingRow {
-            icon: "desktop"
-            tile: Ui.tint("green")
             title: qsTr("Terminal")
             subtitle: qsTr("Opens with Super + Return")
 
@@ -56,8 +53,6 @@ SettingsPage {
             }
         }
         SettingRow {
-            icon: "input"
-            tile: Ui.tint("magenta")
             title: qsTr("Text editor")
             subtitle: qsTr("Opens text and code files")
 
@@ -66,7 +61,7 @@ SettingsPage {
                 options: page.choices([
                     { value: "plain", label: "Plain" },
                     { value: "code", label: "VS Code" },
-                    { value: "cursor", label: "Cursor" },
+                    { value: "cursor", label: "Grok Build" },
                     { value: "zed", label: "Zed" },
                     { value: "sublime_text", label: "Sublime Text" },
                     { value: "helix", label: "Helix" },
@@ -75,6 +70,57 @@ SettingsPage {
                     { value: "nvim", label: "Neovim" }
                 ])
                 onPicked: value => backend.run("apps.editor", [value])
+            }
+        }
+        SettingRow {
+            title: qsTr("Coding agent")
+            subtitle: qsTr("The one Omarchy opens")
+
+            Choice {
+                objectName: "agentChoice"
+                placeholder: qsTr("None")
+                value: backend.apps.agent
+                options: [
+                    { value: "claude", label: "Claude Code" },
+                    { value: "codex", label: "Codex" },
+                    { value: "opencode", label: "OpenCode" },
+                    { value: "pi", label: "Pi" },
+                    { value: "omp", label: "Oh My Pi" },
+                    { value: "ori", label: "Ori" },
+                    { value: "agy", label: "Antigravity" },
+                    { value: "copilot", label: "GitHub Copilot" },
+                    { value: "cursor-agent", label: "Cursor CLI" },
+                    { value: "grok", label: "Grok" },
+                    { value: "kimi", label: "Kimi" },
+                    { value: "qwen", label: "Qwen Code" },
+                    { value: "amp", label: "Amp" },
+                    { value: "crush", label: "Crush" },
+                    { value: "devin", label: "Devin CLI" },
+                    { value: "dsh", label: "DeepSeek Harness" },
+                    { value: "mcode", label: "MiniMax Code" },
+                    { value: "muse", label: "Muse Code" },
+                    { value: "freebuff", label: "Freebuff" },
+                    { value: "kilo", label: "Kilo" },
+                    { value: "hermes", label: "Hermes" },
+                    { value: "openclaw", label: "OpenClaw" }
+                ]
+                onPicked: value => backend.run("apps.agent", [value])
+            }
+        }
+        SettingRow {
+            title: qsTr("Dictation")
+            subtitle: qsTr("Turns speech into text")
+
+            Choice {
+                objectName: "dictationChoice"
+                placeholder: qsTr("None")
+                value: backend.apps.dictation
+                options: [
+                    { value: "hex", label: "Hex" },
+                    { value: "superwhisper", label: "Superwhisper" },
+                    { value: "voxtype", label: "Voxtype" }
+                ]
+                onPicked: value => backend.run("apps.dictation", [value])
             }
         }
     }

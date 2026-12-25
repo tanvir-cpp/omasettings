@@ -177,6 +177,9 @@ struct System {
         qputenv("OMASETTINGS_LOG", (dir.path() + "/log").toUtf8());
     }
 
+    // An answer the stand-ins give from now on.
+    bool set(const QString &name, const QByteArray &value) const { return write(dir.path() + "/state/" + name, value); }
+
     // Every command run so far that changes something: the ones the pages only read with are left out.
     QStringList log() const {
         QFile file(dir.path() + "/log");
@@ -184,6 +187,80 @@ struct System {
                                               : QStringList();
     }
 };
+
+// The real window on the stand-in system, with a language and theme of its own
+// so it never depends on the desktop's.
+struct App {
+    QTemporaryDir dir;
+    Translator translator{dir.path() + "/language"};
+    Theme theme{dir.path()};
+    System system;
+    Backend backend{system.options};
+    QStringList warnings;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = nullptr;
+
+    App() {
+        QCoreApplication::installTranslator(&translator);
+        QObject::connect(&engine, &QQmlEngine::warnings, &engine, [this](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        if (!engine.rootObjects().isEmpty())
+            window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    }
+    ~App() { QCoreApplication::removeTranslator(&translator); }
+
+    bool open() {
+        if (!window || !QTest::qWaitForWindowExposed(window))
+            return false;
+        window->requestActivate();
+        return QTest::qWaitForWindowActive(window) && settled();
+    }
+    // The page has been read, and nothing asked for is still running.
+    bool settled() {
+        return QTest::qWaitFor([this] {
+            return backend.busy().isEmpty() && backend.section(current())->value("loaded").toBool()
+                && !backend.section(current())->value("reading").toBool();
+        }, 10000);
+    }
+    QString current() const { return window->property("current").toString(); }
+    bool show(const QString &page) {
+        QMetaObject::invokeMethod(window, "show", Q_ARG(QVariant, page));
+        return current() == page && settled();
+    }
+    QQuickItem *find(const QString &name) const { return item(window->contentItem(), name); }
+    // A dialog of the page being shown.
+    QObject *dialog(const QString &name) const {
+        auto *page = find("page")->property("item").value<QObject *>();
+        return page ? page->findChild<QObject *>(name) : nullptr;
+    }
+    bool click(const QString &name) {
+        if (!QTest::qWaitFor([&] { return find(name) && find(name)->isVisible(); }))
+            return false;
+        auto *on = find(name);
+        QTest::mouseClick(window, Qt::LeftButton, {},
+                          on->mapToScene(QPointF(on->width() / 2, on->height() / 2)).toPoint());
+        return true;
+    }
+};
+
+// The titles of every setting that can be seen under an item.
+QStringList titles(QQuickItem *from) {
+    QStringList found;
+    for (auto *child : from->childItems()) {
+        if (!child->isVisible())
+            continue;
+        if (child->property("isSettingRow").toBool())
+            found << child->property("title").toString();
+        found << titles(child);
+    }
+    return found;
+}
 
 bool loaded(Backend &backend, const QString &section) {
     backend.refresh(section);
@@ -251,7 +328,158 @@ private slots:
 
         QVERIFY(loaded(backend, "about"));
         QCOMPARE(backend.about()->value("machine").toMap().value("hostname").toString(), QString("workshop"));
-        QCOMPARE(backend.about()->value("updateAvailable").toBool(), false);
+        QCOMPARE(backend.about()->value("channel").toString(), QString("stable"));
+
+        QVERIFY(loaded(backend, "desktop"));
+        QCOMPARE(backend.desktop()->value("silenced").toBool(), false);
+        QVERIFY(loaded(backend, "security"));
+        QCOMPARE(backend.security()->value("fingerprint").toBool(), true);
+        QCOMPARE(backend.security()->value("sshd").toBool(), false);
+        QCOMPARE(backend.security()->value("sshAgent").toBool(), true);
+
+        QCOMPARE(backend.network()->value("band").toMap().value("available").toStringList(), QStringList({"2.4", "5"}));
+        QCOMPARE(backend.sound()->value("tunable").toBool(), true);
+        QCOMPARE(backend.input()->value("backlight").toInt(), 33);
+        QCOMPARE(backend.power()->value("chargeLimit").toString(), QString("on"));
+        QCOMPARE(backend.apps()->value("agent").toString(), QString("claude"));
+    }
+
+    void anUpdateCheckSaysWhatItFound_data() {
+        QTest::addColumn<QByteArray>("answer");
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<QString>("detail");
+        QTest::newRow("waiting") << QByteArray("0") << "available" << "omarchy 4.6.3-1 -> 4.6.4-1";
+        QTest::newRow("none") << QByteArray("1") << "current" << "";
+        // Offline is not the same as up to date.
+        QTest::newRow("could not check") << QByteArray("2") << "unknown" << "";
+    }
+    void anUpdateCheckSaysWhatItFound() {
+        QFETCH(QByteArray, answer);
+        System system;
+        QVERIFY(system.set("update", answer));
+        Backend backend(system.options);
+        // Opening About is what asks.
+        backend.refresh("about");
+        QTRY_VERIFY(backend.updates()->value("loaded").toBool());
+        const QVariantMap update = backend.updates()->value("update").toMap();
+        QTEST(update.value("state").toString(), "state");
+        QTEST(update.value("detail").toString(), "detail");
+    }
+
+    void quickClicksEndWhereTheyWereLeft_data() {
+        // The commands behind these only flip, so a click that is dropped
+        // while another runs would leave the opposite of what is shown.
+        QTest::addColumn<QString>("section");
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<int>("clicks");
+        for (int clicks = 1; clicks <= 5; ++clicks) {
+            for (const auto &[section, key] : {std::pair("display", "nightlight"), {"power", "screensaver"},
+                                               {"desktop", "silenced"}})
+                QTest::addRow("%s %d", key, clicks) << section << key << clicks;
+        }
+    }
+    void quickClicksEndWhereTheyWereLeft() {
+        QFETCH(QString, section);
+        QFETCH(QString, key);
+        QFETCH(int, clicks);
+        System system;
+        Backend backend(system.options);
+        QVERIFY(loaded(backend, section));
+        bool wanted = backend.section(section)->value(key).toBool();
+        for (int i = 0; i < clicks; ++i) {
+            wanted = !wanted;
+            QVERIFY(backend.run(section + '.' + key, {wanted}));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(backend.busy().isEmpty(), 10000);
+        // What the system says, read by a backend that was never told.
+        Backend fresh(system.options);
+        QVERIFY(loaded(fresh, section));
+        QCOMPARE(fresh.section(section)->value(key).toBool(), wanted);
+        QVERIFY(backend.error().isEmpty());
+    }
+
+    void changesRunTheirCommands_data() {
+        QTest::addColumn<QString>("action");
+        QTest::addColumn<QVariantList>("arguments");
+        QTest::addColumn<QString>("command");
+        const QString terminal = "omarchy launch floating terminal with presentation ";
+        const auto row = [](const char *action, const QVariantList &arguments, const QString &command) {
+            QTest::addRow("%s %s", action, qPrintable(arguments.value(0).toString())) << action << arguments << command;
+        };
+        row("network.dns", {"Cloudflare"}, "omarchy dns Cloudflare");
+        row("network.dns", {"Custom"}, terminal + "omarchy dns Custom");
+        row("network.band", {"5"}, "omarchy network wifi band 5");
+        row("network.qr", {}, "omarchy-shell shell summon omarchy.wifiqr");
+        row("display.textSize", {9}, "omarchy display text size 9");
+        row("display.textSize", {20}, "omarchy display text size 20");
+        row("sound.tuning", {false}, "omarchy audio tuning off");
+        row("input.touchscreen", {false}, "omarchy device touchscreen off");
+        row("input.backlight", {"up"}, "omarchy brightness keyboard --no-osd up");
+        row("input.layouts", {}, "omarchy setup keyboard");
+        row("appearance.gaps", {false}, "omarchy hyprland toggle window-no-gaps on");
+        row("appearance.gaps", {true}, "omarchy hyprland toggle window-no-gaps off");
+        row("appearance.animations", {false}, "omarchy toggle animations off");
+        row("appearance.intros", {false}, "omarchy theme bg intro disable");
+        row("desktop.square", {true}, "omarchy hyprland toggle single-window-aspect-ratio on");
+        row("power.chargeLimit", {"once"}, "omarchy battery limit once");
+        row("apps.agent", {"codex"}, "omarchy default agent --select codex");
+        row("apps.agent", {"hermes"}, "omarchy default agent hermes");
+        row("apps.dictation", {"voxtype"}, "omarchy default dictation voxtype");
+        row("region.cjk", {"jp"}, "omarchy font cjk jp");
+        row("security.password", {}, terminal + "omarchy drive password --login");
+        row("security.sshd", {true}, terminal + "omarchy setup security sshd");
+        row("security.sshd", {false}, terminal + "omarchy remove security sshd");
+        row("about.channel", {"edge"}, terminal + "omarchy channel set edge");
+        row("about.firmware", {}, terminal + "omarchy update firmware");
+    }
+    void changesRunTheirCommands() {
+        QFETCH(QString, action);
+        QFETCH(QVariantList, arguments);
+        QFETCH(QString, command);
+        System system;
+        Backend backend(system.options);
+        QVERIFY(backend.run(action, arguments));
+        QTRY_VERIFY_WITH_TIMEOUT(backend.busy().isEmpty(), 10000);
+        QVERIFY2(system.log().contains(command), qPrintable(system.log().join('\n')));
+        QVERIFY2(backend.error().isEmpty(), qPrintable(backend.error()));
+    }
+
+    void aBackgroundIsOneOfThoseOnOffer() {
+        System system;
+        Backend::Options options = system.options;
+        // The stand-in system's own theme, with its backgrounds.
+        options.home = options.binDirectory;
+        Backend backend(options);
+        QVERIFY(loaded(backend, "appearance"));
+        const QVariantList offered = backend.appearance()->value("backgrounds").toList();
+        QCOMPARE(offered.size(), 4);
+        const QString path = offered.last().toMap().value("path").toString();
+        QVERIFY(!backend.run("appearance.background", {"/etc/passwd"}));
+        QVERIFY(!backend.run("appearance.background", {QString()}));
+        QVERIFY(backend.run("appearance.background", {path}));
+        QTRY_VERIFY(system.log().contains("omarchy theme bg set " + path));
+        QTRY_VERIFY(backend.busy().isEmpty());
+        QTRY_COMPARE(backend.appearance()->value("backgroundPath").toString(), path);
+    }
+
+    void aTimeZoneNeedsNoPasswordUnlessItMust() {
+        System system;
+        Backend backend(system.options);
+        QVERIFY(backend.run("region.timezone", {"Asia/Tokyo"}));
+        QTRY_VERIFY(backend.busy().isEmpty());
+        QVERIFY(system.log().contains("sudo -n timedatectl set-timezone Asia/Tokyo"));
+        QCOMPARE(system.log().count("timedatectl set-timezone Asia/Tokyo"), 1);
+        // The bar's clock not being there to refresh is no failure.
+        QVERIFY(backend.error().isEmpty());
+        QTRY_COMPARE(backend.region()->value("timezone").toString(), QString("Asia/Tokyo"));
+
+        // Refused without a password: timedatectl asks for one itself.
+        QVERIFY(system.set("sudo-refuses", ""));
+        QVERIFY(backend.run("region.timezone", {"UTC"}));
+        QTRY_VERIFY(backend.busy().isEmpty());
+        QVERIFY(system.log().contains("timedatectl set-timezone UTC"));
+        QVERIFY(backend.error().isEmpty());
+        QTRY_COMPARE(backend.region()->value("timezone").toString(), QString("UTC"));
     }
 
     void aChangeRunsItsCommandAndReadsBack() {
@@ -282,6 +510,13 @@ private slots:
         // The time zone ends up on a shell line, so it is held to a strict shape.
         QVERIFY(!backend.run("region.timezone", {"UTC; touch /tmp/owned"}));
         QVERIFY(!backend.run("display.mode", {"DP-1", "huge"}));
+        QVERIFY(!backend.run("display.textSize", {8}));
+        QVERIFY(!backend.run("display.textSize", {21}));
+        QVERIFY(!backend.run("network.dns", {"Custom; reboot"}));
+        QVERIFY(!backend.run("network.band", {"--help"}));
+        QVERIFY(!backend.run("power.chargeLimit", {true}));
+        QVERIFY(!backend.run("apps.agent", {"rm"}));
+        QVERIFY(!backend.run("about.channel", {"dev"}));
         QTest::qWait(200);
         QVERIFY(system.log().isEmpty());
         QVERIFY(backend.busy().isEmpty());
@@ -359,6 +594,21 @@ private slots:
         QCOMPARE(theme.foreground(), QColor("#202020"));
         QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
         QVERIFY(theme.light());
+    }
+
+    void themeFollowsTheTextSize() {
+        QTemporaryDir dir, config;
+        const QString shell = config.path() + "/shell.toml";
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        Theme theme(dir.path(), nullptr, {}, {}, shell);
+        QCOMPARE(theme.textSize(), 12);
+        QVERIFY(write(dir.path() + "/theme/shell.toml", "[font]\nbase-size = 13\n"));
+        QTRY_COMPARE(theme.textSize(), 13);
+        // The user's own wins over the theme's, and only [font] counts.
+        QVERIFY(write(shell, "[bar]\nbase-size = 18\n[font]\nfamily = \"Inter\"\nbase-size = 16 # px\n"));
+        QTRY_COMPARE(theme.textSize(), 16);
+        QVERIFY(write(shell, "[font]\nbase-size = 400\n"));
+        QTRY_COMPARE(theme.textSize(), 20);
     }
 
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
@@ -521,35 +771,16 @@ private slots:
     }
 
     void windowLoadsAndAnswersTheKeyboard() {
-        // A temp language and theme, so the test never depends on the desktop's.
-        QTemporaryDir dir;
-        Translator translator(dir.path() + "/language");
-        QCoreApplication::installTranslator(&translator);
-        Theme theme(dir.path());
-        System system;
-        Backend backend(system.options);
-
-        QQmlApplicationEngine engine;
-        QStringList warnings;
-        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
-            for (const auto &error : errors)
-                warnings << error.toString();
-        });
-        engine.rootContext()->setContextProperty("translator", &translator);
-        engine.rootContext()->setContextProperty("theme", &theme);
-        engine.rootContext()->setContextProperty("backend", &backend);
-        engine.load(QUrl("qrc:/Main.qml"));
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        QVERIFY(window);
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-        window->requestActivate();
-        QVERIFY(QTest::qWaitForWindowActive(window));
+        App app;
+        QVERIFY(app.open());
+        auto *window = app.window;
+        Backend &backend = app.backend;
+        System &system = app.system;
 
         // Every page is in the sidebar, and the first one is read on opening.
         auto *menu = item(window->contentItem(), "menu");
         QVERIFY(menu);
-        QCOMPARE(menu->property("count").toInt(), 11);
+        QCOMPARE(menu->property("count").toInt(), 12);
         QCOMPARE(window->property("current").toString(), QString("network"));
         QTRY_VERIFY(backend.network()->value("loaded").toBool());
 
@@ -584,10 +815,10 @@ private slots:
         QTRY_VERIFY(item(window->contentItem(), "volume"));
         QTest::keyClick(window, Qt::Key_Escape);
         QCOMPARE(search->property("text").toString(), QString());
-        QCOMPARE(menu->property("count").toInt(), 11);
+        QCOMPARE(menu->property("count").toInt(), 12);
 
         // Every page loads without a warning.
-        for (int i = 0; i < 11; ++i) {
+        for (int i = 0; i < 12; ++i) {
             QTest::keyClick(window, Qt::Key_Down);
             QTest::qWait(150);
         }
@@ -596,6 +827,8 @@ private slots:
         QTRY_COMPARE(item(window->contentItem(), "hostname")->property("text").toString(), QString("workshop"));
 
         // A long list is searched from its own field, and the pick is applied.
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(window->property("current").toString(), QString("security"));
         QTest::keyClick(window, Qt::Key_Up);
         QCOMPARE(window->property("current").toString(), QString("region"));
         QTRY_VERIFY(item(window->contentItem(), "languageChoice"));
@@ -624,8 +857,200 @@ private slots:
         QTRY_VERIFY(!help->property("visible").toBool());
 
         QTRY_VERIFY(backend.busy().isEmpty());
-        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
-        QCoreApplication::removeTranslator(&translator);
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    void searchListsSettingsThatExist() {
+        // The search offers settings by name before their page has loaded, so
+        // each name has to be the title of a row on that page.
+        App app;
+        QVERIFY(app.open());
+        const QVariantList sections = app.window->property("sections").value<QJSValue>().toVariant().toList();
+        QCOMPARE(sections.size(), 12);
+        QStringList problems;
+        for (const QVariant &section : sections) {
+            const QString id = section.toMap().value("id").toString();
+            QVERIFY(app.show(id));
+            QTRY_VERIFY(!titles(app.find("page")).isEmpty());
+            const QStringList shown = titles(app.find("page"));
+            for (const QVariant &setting : section.toMap().value("settings").toList())
+                if (!shown.contains(setting.toString()))
+                    problems << id + " has no " + setting.toString();
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    void quickClicksOnASwitch() {
+        App app;
+        QVERIFY(app.open());
+        QVERIFY(app.show("display"));
+        for (int i = 0; i < 3; ++i)
+            QVERIFY(app.click("nightlight"));
+        QVERIFY(app.find("nightlight"));
+        QCOMPARE(app.find("nightlight")->property("shown").toBool(), true);
+        QVERIFY(app.settled());
+        QTRY_COMPARE(app.find("nightlight")->property("checked").toBool(), true);
+        QCOMPARE(app.find("nightlight")->property("shown").toBool(), true);
+    }
+
+    void aFailedUpdateCheckIsSaid() {
+        App app;
+        QVERIFY(app.system.set("update", "2"));
+        QVERIFY(app.open());
+        QVERIFY(app.show("about"));
+        QTRY_VERIFY(app.find("checkUpdates") && app.find("update"));
+        QTRY_COMPARE(app.find("checkUpdates")->property("text").toString(), QString("Try again"));
+        QVERIFY(!app.find("update")->property("primary").toBool());
+        // Trying again finds one.
+        QVERIFY(app.system.set("update", "0"));
+        QVERIFY(app.click("checkUpdates"));
+        QTRY_VERIFY(app.find("update")->property("primary").toBool());
+        QVERIFY(!app.find("checkUpdates")->isVisible());
+    }
+
+    void theCurrentDeviceIsTicked() {
+        App app;
+        QVERIFY(app.open());
+        QVERIFY(app.show("sound"));
+        QTRY_VERIFY(app.find("currentOutput"));
+        QTRY_VERIFY(app.find("currentOutput")->isVisible());
+        QVERIFY(app.find("currentOutput")->width() > 0);
+    }
+
+    void controlsAnswerTheKeyboard() {
+        App app;
+        QVERIFY(app.open());
+        QVERIFY(app.show("power"));
+        // Tab reaches every control on the page, in order.
+        QStringList reached;
+        for (int i = 0; i < 12 && !reached.contains("screensaver"); ++i) {
+            QTest::keyClick(app.window, Qt::Key_Tab);
+            if (app.window->activeFocusItem())
+                reached << app.window->activeFocusItem()->objectName();
+        }
+        reached.removeAll(QString());
+        QCOMPARE(reached.mid(reached.indexOf("profile")),
+                 QStringList({"profile", "chargeLimit", "stayAwake", "screensaver"}));
+        QTest::keyClick(app.window, Qt::Key_Space);
+        QTRY_VERIFY(app.system.log().contains("omarchy toggle screensaver"));
+
+        // The arrows move the choice, not the page.
+        app.find("profile")->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(app.window, Qt::Key_Right);
+        QTRY_VERIFY(app.system.log().contains("omarchy powerprofiles set autodetect performance"));
+        QCOMPARE(app.current(), QString("power"));
+        QVERIFY(app.settled());
+
+        // A list opened from the keyboard gives it back when it closes.
+        QVERIFY(app.show("apps"));
+        QTRY_VERIFY(app.find("browserChoice"));
+        auto *browser = app.find("browserChoice");
+        browser->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_VERIFY(browser->property("opened").toBool());
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_VERIFY(!browser->property("showing").toBool());
+        QTRY_VERIFY(browser->hasActiveFocus());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    void aDisplayChangeIsTakenBackUnlessKept() {
+        App app;
+        QVERIFY(app.open());
+        QVERIFY(app.show("display"));
+        QTRY_VERIFY(app.find("rotation-DP-1"));
+        const QString turned = "omarchy hyprland monitor rotate --monitor DP-1 180";
+        const QString back = "omarchy hyprland monitor rotate --monitor DP-1 90";
+        QObject *keep = app.dialog("keepDisplay");
+        QVERIFY(keep);
+        auto turn = [&] { app.find("rotation-DP-1")->forceActiveFocus(Qt::TabFocusReason); QTest::keyClick(app.window, Qt::Key_Right); };
+
+        // Kept.
+        turn();
+        QTRY_VERIFY(keep->property("opened").toBool());
+        QTRY_COMPARE(app.system.log().count(turned), 1);
+        QVERIFY(app.click("sheetYes"));
+        QTRY_VERIFY(!keep->property("visible").toBool());
+        QVERIFY(app.settled());
+        QCOMPARE(app.system.log().count(back), 0);
+
+        // Escape takes it back.
+        turn();
+        QTRY_VERIFY(keep->property("opened").toBool());
+        QTest::keyClick(app.window, Qt::Key_Escape);
+        QTRY_COMPARE(app.system.log().count(back), 1);
+        QTRY_VERIFY(!keep->property("visible").toBool());
+        QVERIFY(app.settled());
+
+        // So does nobody answering, as when the display went black.
+        turn();
+        QTRY_VERIFY(keep->property("opened").toBool());
+        QCOMPARE(keep->property("left").toInt(), 15);
+        keep->setProperty("left", 1);
+        QTRY_COMPARE(app.system.log().count(back), 2);
+        QTRY_VERIFY(!keep->property("visible").toBool());
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    void forgettingAsksFirst() {
+        App app;
+        QVERIFY(app.open());
+        QVERIFY(app.show("bluetooth"));
+        const QString forget = "omarchy bluetooth forget AA:BB:CC:00:11:22";
+        QVERIFY(app.click("forgetDevice"));
+        QTRY_VERIFY(app.find("sheetNo"));
+        // Return, on opening, is the answer that keeps it.
+        QTRY_VERIFY(app.find("sheetNo")->hasActiveFocus());
+        QTest::keyClick(app.window, Qt::Key_Return);
+        QTRY_VERIFY(!app.find("sheetNo") || !app.find("sheetNo")->isVisible());
+        QVERIFY(!app.system.log().contains(forget));
+
+        QVERIFY(app.click("forgetDevice"));
+        QTRY_VERIFY(app.find("sheetYes") && app.find("sheetYes")->isVisible());
+        QTRY_VERIFY(app.find("sheetNo")->hasActiveFocus());
+        QVERIFY(app.click("sheetYes"));
+        QTRY_VERIFY(app.system.log().contains(forget));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
+    }
+
+    void everyPageFitsTheSmallestWindow_data() {
+        QTest::addColumn<int>("textSize");
+        for (int size : {9, 12, 16, 20})
+            QTest::addRow("%d px", size) << size;
+    }
+    void everyPageFitsTheSmallestWindow() {
+        // Whatever the text size, no control runs past the edge of its page.
+        QFETCH(int, textSize);
+        App app;
+        QVERIFY(QDir(app.dir.path()).mkpath("theme"));
+        QVERIFY(write(app.dir.path() + "/theme/shell.toml", "[font]\nbase-size = " + QByteArray::number(textSize) + "\n"));
+        QVERIFY(app.open());
+        QTRY_COMPARE(app.theme.textSize(), textSize);
+        app.window->resize(app.window->minimumSize());
+        QStringList problems;
+        for (const QVariant &section : app.window->property("sections").value<QJSValue>().toVariant().toList()) {
+            const QString id = section.toMap().value("id").toString();
+            QVERIFY(app.show(id));
+            QTest::qWait(100);
+            auto *page = app.find("page");
+            const auto check = [&](auto &&self, QQuickItem *from) -> void {
+                for (auto *child : from->childItems()) {
+                    if (!child->isVisible() || child->width() <= 0)
+                        continue;
+                    const double right = child->mapToItem(page, QPointF(child->width(), 0)).x();
+                    if (right > page->width() + 1)
+                        problems << QString("%1: %2 %3 ends at %4 of %5")
+                                        .arg(id, child->metaObject()->className(), child->objectName())
+                                        .arg(right).arg(page->width());
+                    else if (!child->clip())
+                        self(self, child);
+                }
+            };
+            check(check, page->property("item").value<QQuickItem *>()->property("contentItem").value<QQuickItem *>());
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+        QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join('\n')));
     }
 };
 

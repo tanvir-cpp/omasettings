@@ -43,9 +43,13 @@ double luminance(const QColor &c) {
 
 } // namespace
 
-Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
+Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents,
+             const QString &shellConfig)
     : QObject(parent),
-      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
+      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory),
+      m_shellConfig(!shellConfig.isEmpty() ? shellConfig
+                    : directory.isEmpty() ? QDir::homePath() + "/.config/omarchy/shell.toml"
+                                          : QString()) {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -166,6 +170,23 @@ Theme::Palette Theme::readThemeColors(const QString &path) {
     return palette;
 }
 
+int Theme::readTextSize(const QString &path) {
+    QFile file(path);
+    if (path.isEmpty() || !file.open(QIODevice::ReadOnly))
+        return 0;
+    static const QRegularExpression heading(R"re(^\s*\[\s*([^\]]*?)\s*\])re");
+    static const QRegularExpression size(R"re(^\s*base-size\s*=\s*(\d+))re");
+    bool font = false;
+    while (!file.atEnd()) {
+        const QString line = QString::fromUtf8(file.readLine());
+        if (const auto match = heading.match(line); match.hasMatch())
+            font = match.captured(1) == "font";
+        else if (const auto match = size.match(line); font && match.hasMatch())
+            return match.captured(1).toInt();
+    }
+    return 0;
+}
+
 QColor Theme::color(const QString &key) const {
     if (const auto it = m_colors.constFind(key); it != m_colors.constEnd())
         return *it;
@@ -199,6 +220,8 @@ void Theme::reload() {
         ancestor = QFileInfo(ancestor).absolutePath();
     QStringList candidates{ancestor, QFileInfo(ancestor).absolutePath(), m_directory,
                            m_directory + "/theme", m_directory + "/theme/colors.toml"};
+    if (!m_shellConfig.isEmpty())
+        candidates << QFileInfo(m_shellConfig).absolutePath() << m_shellConfig;
     candidates.removeDuplicates();
     for (const auto &path : candidates)
         if (QFileInfo::exists(path))
@@ -206,7 +229,14 @@ void Theme::reload() {
 
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
     const bool light = palette.colors.isEmpty() ? false : palette.light;
-    if (palette.colors != m_colors || light != m_light) {
+    // The user's own size, then the theme's, then Omarchy's. Kept to what
+    // omarchy display text size allows, so a typo can't make the window unusable.
+    int textSize = readTextSize(m_shellConfig);
+    if (textSize <= 0)
+        textSize = readTextSize(m_directory + "/theme/shell.toml");
+    textSize = textSize <= 0 ? 12 : qBound(9, textSize, 20);
+    if (palette.colors != m_colors || light != m_light || textSize != m_textSize) {
+        m_textSize = textSize;
         m_colors = palette.colors;
         m_light = light;
         emit changed();

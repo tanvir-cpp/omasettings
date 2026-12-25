@@ -5,6 +5,7 @@ import QtQuick.Layouts
 SettingsPage {
     id: page
     title: qsTr("Sound")
+    section: "sound"
 
     function device(list, name) {
         for (let i = 0; i < list.length; ++i) {
@@ -22,14 +23,12 @@ SettingsPage {
         SettingRow {
             visible: page.output !== null
             icon: page.output && page.output.muted ? "muted" : "sound"
-            tile: Ui.tint("red")
             title: qsTr("Volume")
 
-            Label {
+            Value {
                 text: qsTr("%1%").arg(Math.round(volume.value))
-                color: Ui.muted
                 horizontalAlignment: Text.AlignRight
-                Layout.preferredWidth: 44
+                Layout.preferredWidth: Ui.px(40)
             }
             Slide {
                 id: volume
@@ -54,13 +53,24 @@ SettingsPage {
                 subtitle: modelData.port
                 onClicked: backend.run("sound.output", [modelData.id, modelData.name])
 
-                Icon { name: "check"; color: theme.accent; visible: sink.current }
+                Icon { objectName: sink.current ? "currentOutput" : ""; name: "check"; color: theme.accent; visible: sink.current }
             }
         }
         SettingRow {
             visible: backend.sound.outputs.length === 0
             dimmed: true
             title: backend.sound.loaded ? qsTr("No output devices found") : qsTr("Looking for devices…")
+        }
+        SettingRow {
+            visible: backend.sound.tunable
+            title: qsTr("Speaker tuning")
+            subtitle: qsTr("Fuller sound from this laptop's own speakers")
+
+            Toggle {
+                objectName: "tuning"
+                checked: backend.sound.tuned
+                onToggled: value => backend.run("sound.tuning", [value])
+            }
         }
     }
 
@@ -70,14 +80,12 @@ SettingsPage {
         SettingRow {
             visible: page.input !== null
             icon: "mic"
-            tile: Ui.tint("green")
             title: qsTr("Input level")
 
-            Label {
+            Value {
                 text: qsTr("%1%").arg(Math.round(level.value))
-                color: Ui.muted
                 horizontalAlignment: Text.AlignRight
-                Layout.preferredWidth: 44
+                Layout.preferredWidth: Ui.px(40)
             }
             Slide {
                 id: level

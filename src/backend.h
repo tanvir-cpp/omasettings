@@ -32,7 +32,9 @@ class Backend : public QObject {
     Q_PROPERTY(QQmlPropertyMap *input READ input CONSTANT)
     Q_PROPERTY(QQmlPropertyMap *apps READ apps CONSTANT)
     Q_PROPERTY(QQmlPropertyMap *region READ region CONSTANT)
+    Q_PROPERTY(QQmlPropertyMap *security READ security CONSTANT)
     Q_PROPERTY(QQmlPropertyMap *about READ about CONSTANT)
+    Q_PROPERTY(QQmlPropertyMap *updates READ updates CONSTANT)
     Q_PROPERTY(QStringList busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
 
@@ -59,7 +61,11 @@ public:
     QQmlPropertyMap *input() { return section("input"); }
     QQmlPropertyMap *apps() { return section("apps"); }
     QQmlPropertyMap *region() { return section("region"); }
+    QQmlPropertyMap *security() { return section("security"); }
     QQmlPropertyMap *about() { return section("about"); }
+    // Whether an update is waiting. It asks the package mirrors, which takes
+    // seconds, so it is a section of its own that no page waits for.
+    QQmlPropertyMap *updates() { return section("updates"); }
 
     QStringList busy() const { return m_busy; }
     QString error() const { return m_error; }
@@ -94,7 +100,17 @@ private:
     };
     struct Command {
         QStringList argv;
-        QByteArray input;
+        QByteArray input = {};
+        // Some of Omarchy's commands only flip a setting. Those carry a
+        // question to ask first, and run only when the answer isn't already
+        // what was asked for. The answer is the system's at that moment, so
+        // changes that queue up or replace each other still end up right.
+        QStringList question = {};
+        std::function<bool(const QByteArray &output, int exitCode)> alreadyDone = {};
+        // Tried when the first way is refused.
+        QStringList otherwise = {};
+        // Nice to have: a failure is not the change's failure.
+        bool optional = false;
     };
     struct Spec {
         QString key;
@@ -118,18 +134,24 @@ private:
     bool specFor(const QString &action, const QVariantList &arguments, Spec &spec) const;
     void start(const Spec &spec);
     void step(const Spec &spec, int index);
+    void perform(const Spec &spec, int index, const QStringList &argv, const QStringList &otherwise);
     void finish(const Spec &spec, const QString &failure);
     void setError(const QString &message);
     void settleIfIdle();
     QVariant themes(const QByteArray &folders) const;
     QVariant installed() const;
     QVariantMap machine() const;
+    QVariantList backgrounds() const;
+    QVariant keyboardLight() const;
+    bool touchDeviceOn(const QString &kind) const;
 
     Options m_options;
     QHash<QString, QQmlPropertyMap *> m_sections;
     QList<Probe> m_probes;
     QHash<QString, int> m_pending;
     QHash<QString, bool> m_again;
+    // Something ran that may have changed whether an update is waiting.
+    bool m_updatesStale = true;
     QStringList m_busy;
     QHash<QString, Spec> m_queued;
     QString m_error;

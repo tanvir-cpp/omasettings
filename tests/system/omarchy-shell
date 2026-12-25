@@ -1,0 +1,12 @@
+#!/bin/sh
+# A stand-in for the desktop shell's own commands.
+[ -n "$OMASETTINGS_LOG" ] && echo "omarchy-shell $*" >>"$OMASETTINGS_LOG"
+state="${OMASETTINGS_STATE:-/nonexistent}"
+case "$*" in
+"notifications isDnd") cat "$state/dnd" 2>/dev/null || echo off ;;
+"shell selectedBackground")
+  cat "$state/background" 2>/dev/null || echo "$(cd "$(dirname "$0")" && pwd)/.local/state/omarchy/current/theme/backgrounds/1-misty-mountains.jpg" ;;
+"shell summon omarchy.wifiqr") echo ok ;;
+"-q omarchy.clock refresh") exit 1 ;;
+*) exit 64 ;;
+esac
